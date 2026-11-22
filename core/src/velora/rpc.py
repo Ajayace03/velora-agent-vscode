@@ -5,8 +5,14 @@ pipeline prints is forwarded as `log` notifications.
 
 Methods:      initialize {model?}            -> {name, version, python, protocolVersion, model}
               estimate {projectPath, persona, painPoints?, useCases?, offline?} -> {plan, docs, total, aiCalls}
-              run {projectPath, persona, ..., offline?, maxTokens?} -> {outputPath, issues, usage, health,
-                                                                        warnings, budget, ...}
+              plan {projectPath, persona, ..., offline?, maxTokens?} -> {planId, fileMapping, reasons, groups,
+                                                        warnings, healthBefore, git, usage, ...}  (nothing written)
+              apply {planId, projectPath | workDir, fileMapping?, mode: copy|git, runEntryPoints?}
+                                              -> {runId, outputPath, branch?, commit?, health, rewrites,
+                                                  changes, issues, usage, budget, ...}
+              undo {projectPath | workDir, runId?} -> {runId, mode, detail}
+              history {projectPath | workDir} -> {runs: [...]}
+              run {projectPath, persona, ..., offline?, maxTokens?} -> plan + apply (copy mode) in one call
               shutdown                        -> {}
 Notifications: progress {phase, status, message}, log {message}
 """
@@ -24,7 +30,11 @@ from typing import Any, TextIO
 from velora import __version__, llm
 from velora.common import PERSONAS, resolve_locations
 from velora.estimate import estimate_run
-from velora.pipeline import PipelineError, RunOptions, run_pipeline, split_list
+from velora.gitops import GitError
+from velora.pipeline import (
+    PipelineError, RunOptions, apply_plan, create_plan, list_runs, run_pipeline, split_list, undo_run,
+    work_dir_for,
+)
 from velora.providers.base import ProviderError
 
 PROTOCOL_VERSION = 1
@@ -100,17 +110,48 @@ class RpcServer:
         return {"name": "velora", "version": __version__, "python": platform.python_version(),
                 "protocolVersion": PROTOCOL_VERSION, "model": llm.describe()}
 
-    def _run(self, params: dict) -> dict:
+    def _emit(self, entry: dict) -> None:
+        if entry.get("type") == "progress":
+            self.notify("progress", {k: entry[k] for k in ("phase", "status", "message")})
+
+    @staticmethod
+    def _options(params: dict) -> RunOptions:
         unknown = set(params) - set(_RUN_PARAMS)
         if unknown:
             raise ValueError(f"unknown parameter(s): {', '.join(sorted(unknown))}")
-        options = RunOptions(**{_RUN_PARAMS[k]: v for k, v in params.items()})
+        return RunOptions(**{_RUN_PARAMS[k]: v for k, v in params.items()})
 
-        def emit(entry: dict) -> None:
-            if entry.get("type") == "progress":
-                self.notify("progress", {k: entry[k] for k in ("phase", "status", "message")})
+    @staticmethod
+    def _check(params: dict, allowed: set[str]) -> None:
+        unknown = set(params) - allowed
+        if unknown:
+            raise ValueError(f"unknown parameter(s): {', '.join(sorted(unknown))}")
+        if not params.get("projectPath") and not params.get("workDir"):
+            raise ValueError("projectPath or workDir is required")
 
-        return run_pipeline(options, emit)
+    def _run(self, params: dict) -> dict:
+        return run_pipeline(self._options(params), self._emit)
+
+    def _plan(self, params: dict) -> dict:
+        return create_plan(self._options(params), self._emit)
+
+    def _apply(self, params: dict) -> dict:
+        self._check(params, {"planId", "projectPath", "workDir", "fileMapping", "mode", "runEntryPoints"})
+        mapping = params.get("fileMapping")
+        if mapping is not None and not (isinstance(mapping, dict)
+                                        and all(isinstance(k, str) and isinstance(v, str) for k, v in mapping.items())):
+            raise ValueError("fileMapping must map paths to paths")
+        return apply_plan(work_dir_for(params.get("projectPath"), params.get("workDir")), str(params.get("planId", "")),
+                          self._emit, file_mapping=mapping, mode=params.get("mode", "copy"),
+                          run_entry_points=params.get("runEntryPoints"))
+
+    def _undo(self, params: dict) -> dict:
+        self._check(params, {"projectPath", "workDir", "runId"})
+        return undo_run(work_dir_for(params.get("projectPath"), params.get("workDir")), params.get("runId"))
+
+    def _history(self, params: dict) -> dict:
+        self._check(params, {"projectPath", "workDir"})
+        return {"runs": list_runs(work_dir_for(params.get("projectPath"), params.get("workDir")))}
 
     def _estimate(self, params: dict) -> dict:
         allowed = {"projectPath", "persona", "painPoints", "useCases", "workDir", "outputDir", "offline"}
@@ -147,6 +188,7 @@ class RpcServer:
         request_id = request.get("id")
         params = request.get("params") or {}
         handler = {"initialize": self._initialize, "estimate": self._estimate, "run": self._run,
+                   "plan": self._plan, "apply": self._apply, "undo": self._undo, "history": self._history,
                    "shutdown": self._shutdown}.get(request["method"])
         if handler is None:
             if request_id is not None:
@@ -161,7 +203,7 @@ class RpcServer:
         except PipelineError as e:
             result, error = None, {"code": PIPELINE_ERROR, "message": str(e),
                                    "data": {"phase": e.phase, "exitCode": e.exit_code}}
-        except ProviderError as e:
+        except (ProviderError, GitError) as e:
             result, error = None, {"code": PIPELINE_ERROR, "message": str(e), "data": {"phase": 0, "exitCode": 1}}
         except Exception as e:  # noqa: BLE001 - report anything else to the client
             traceback.print_exc()

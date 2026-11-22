@@ -1,4 +1,12 @@
-"""Command line: `velora run ...` (terminal/CI), `velora rpc` (editor extension), `velora version`."""
+"""Command line for terminals and CI, plus `velora rpc` for the editor extension.
+
+    velora run       plan and apply in one go (copy mode by default, --mode git for a branch)
+    velora plan      plan only; prints the plan (nothing is changed)
+    velora apply     apply a saved plan (--plan-id), in copy or git mode
+    velora undo      undo the last run (or --run-id)
+    velora history   list runs
+    velora estimate  expected AI tokens (no AI calls)
+"""
 from __future__ import annotations
 
 import argparse
@@ -10,57 +18,95 @@ if sys.version_info < (3, 11):
     sys.exit(f"Velora needs Python 3.11 or newer; this is Python {sys.version.split()[0]}.")
 
 
-def _cmd_run(args: argparse.Namespace) -> int:
-    from velora import llm
-    from velora.pipeline import (
-        DEFAULT_MAX_TOKENS, EXIT_CODE_GENERAL_ERROR, PipelineError, RunOptions, run_pipeline,
-    )
+def _emit(entry: dict) -> None:
+    print(json.dumps(entry), flush=True)
 
+
+def _options(args: argparse.Namespace):
+    from velora import llm
+    from velora.pipeline import DEFAULT_MAX_TOKENS, RunOptions
     if not args.offline:
         llm.configure_from_env(model=args.model)
-    options = RunOptions(
+    return RunOptions(
         project_path=args.project_path, persona=args.persona, pain_points=args.pain_points,
         use_cases=args.use_cases, success_metrics=args.success_metrics,
         work_dir=args.work_dir, output_dir=args.output_dir, run_entry_points=args.run_entry_points,
         offline=args.offline,
         max_tokens=DEFAULT_MAX_TOKENS if args.max_tokens is None else args.max_tokens)
 
-    def emit(entry: dict) -> None:
-        print(json.dumps(entry), flush=True)
 
+def _guarded(action) -> int:
+    """Runs an action that returns a result dict; prints it as the final JSON line."""
+    from velora.gitops import GitError
+    from velora.pipeline import EXIT_CODE_GENERAL_ERROR, PipelineError
     try:
-        result = run_pipeline(options, emit)
+        result = action()
     except PipelineError as e:
+        print(f"❌ {e}", file=sys.stderr)
         return e.exit_code
+    except (ValueError, GitError) as e:
+        print(f"❌ {e}", file=sys.stderr)
+        return EXIT_CODE_GENERAL_ERROR
     except Exception:
         traceback.print_exc()
         return EXIT_CODE_GENERAL_ERROR
-    emit({"type": "result", **result})
+    _emit({"type": "result", **result})
     return 0
+
+
+def _add_plan_args(parser: argparse.ArgumentParser) -> None:
+    from velora.common import PERSONAS, add_location_args
+    add_location_args(parser)
+    parser.add_argument("--persona", required=True, choices=PERSONAS, help="Your user persona.")
+    parser.add_argument("--pain-points", default="", help="Comma-separated problems, e.g. 'messy imports,no tests'.")
+    parser.add_argument("--use-cases", default="", help="Comma-separated goals, e.g. 'src layout,add docs'.")
+    parser.add_argument("--success-metrics", default="A functional, easy-to-navigate project structure.")
+    parser.add_argument("--model", default=None, help="Gemini model ID (default: VELORA_MODEL or gemini-4-hydrogen).")
+    parser.add_argument("--offline", action="store_true",
+                        help="No AI: plan with persona rules and import-graph grouping, template docs.")
+    parser.add_argument("--max-tokens", type=int, default=None,
+                        help="Token budget for the run (default 10000; 0 = no limit). AI steps that would\n"
+                             "exceed it fall back to the no-AI path.")
+    parser.add_argument("--run-entry-points", action="store_true",
+                        help="Run the restructured project's entry points as a smoke test.\n"
+                             "This executes the project's code.")
+
+
+def _add_work_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--project-path", type=str, help="Path to the project.")
+    parser.add_argument("--work-dir", type=str, help="Velora's work folder (default: derived from the project path).")
 
 
 def main(argv: list[str] | None = None) -> None:
     from velora import __version__
     from velora.common import PERSONAS, add_location_args
 
-    parser = argparse.ArgumentParser(prog="velora", description="Velora: restructure, document and verify Python projects.")
+    parser = argparse.ArgumentParser(prog="velora", description="Velora: restructure, document and verify Python projects.",
+                                     formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
 
-    run = commands.add_parser("run", help="Run the full pipeline on a project.",
-                              formatter_class=argparse.RawTextHelpFormatter)
-    add_location_args(run)
-    run.add_argument("--persona", required=True, choices=PERSONAS, help="Your user persona.")
-    run.add_argument("--pain-points", default="", help="Comma-separated problems, e.g. 'messy imports,no tests'.")
-    run.add_argument("--use-cases", default="", help="Comma-separated goals, e.g. 'src layout,add docs'.")
-    run.add_argument("--success-metrics", default="A functional, easy-to-navigate project structure.")
-    run.add_argument("--model", default=None, help="Gemini model ID (default: VELORA_MODEL or gemini-4-hydrogen).")
-    run.add_argument("--offline", action="store_true",
-                     help="No AI: plan with persona rules and import-graph grouping, template docs.")
-    run.add_argument("--max-tokens", type=int, default=None,
-                     help="Token budget for the run (default 10000; 0 = no limit). AI steps that would\n"
-                          "exceed it fall back to the no-AI path.")
-    run.add_argument("--run-entry-points", action="store_true",
-                     help="Run the restructured project's entry points as a smoke test.\nThis executes the project's code.")
+    run = commands.add_parser("run", help="Plan and apply in one go.", formatter_class=argparse.RawTextHelpFormatter)
+    _add_plan_args(run)
+    run.add_argument("--mode", choices=("copy", "git"), default="copy",
+                     help="copy: write <project>/structured_project (default).\n"
+                          "git: restructure in place on a new branch and commit.")
+
+    plan = commands.add_parser("plan", help="Plan only (nothing is changed).", formatter_class=argparse.RawTextHelpFormatter)
+    _add_plan_args(plan)
+
+    apply = commands.add_parser("apply", help="Apply a saved plan.", formatter_class=argparse.RawTextHelpFormatter)
+    _add_work_args(apply)
+    apply.add_argument("--plan-id", required=True)
+    apply.add_argument("--mode", choices=("copy", "git"), default="copy")
+    apply.add_argument("--mapping-file", help="JSON file with an edited {old path: new path} mapping.")
+    apply.add_argument("--run-entry-points", action="store_true", default=None)
+
+    undo = commands.add_parser("undo", help="Undo the last run (or --run-id).")
+    _add_work_args(undo)
+    undo.add_argument("--run-id")
+
+    history = commands.add_parser("history", help="List runs.")
+    _add_work_args(history)
 
     est = commands.add_parser("estimate", help="Estimate a run's AI token usage (no AI calls).")
     add_location_args(est)
@@ -74,19 +120,39 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     if args.command == "version":
         print(__version__)
-    elif args.command == "rpc":
+        return
+    if args.command == "rpc":
         from velora.rpc import serve_stdio
         serve_stdio()
-    elif args.command == "estimate":
+        return
+    if not args.project_path and not getattr(args, "work_dir", None):
+        parser.error("--project-path is required")
+
+    from velora import pipeline
+    if args.command == "estimate":
         from velora.common import resolve_locations
         from velora.estimate import estimate_run
-        from velora.pipeline import split_list
-        if not args.project_path:
-            parser.error("--project-path is required")
         project_root, work_dir, output_root = resolve_locations(args)
-        print(json.dumps(estimate_run(project_root, args.persona, split_list(args.pain_points),
-                                      split_list(args.use_cases), [work_dir, output_root])))
+        print(json.dumps(estimate_run(project_root, args.persona, pipeline.split_list(args.pain_points),
+                                      pipeline.split_list(args.use_cases), [work_dir, output_root])))
     elif args.command == "run":
-        if not args.project_path:
-            parser.error("--project-path is required")
-        sys.exit(_cmd_run(args))
+        sys.exit(_guarded(lambda: pipeline.run_pipeline(_options(args), _emit, mode=args.mode)))
+    elif args.command == "plan":
+        sys.exit(_guarded(lambda: pipeline.create_plan(_options(args), _emit)))
+    elif args.command == "apply":
+        def do_apply():
+            from velora import llm
+            llm.configure_from_env()
+            mapping = None
+            if args.mapping_file:
+                with open(args.mapping_file, encoding="utf-8") as f:
+                    mapping = json.load(f)
+            return pipeline.apply_plan(pipeline.work_dir_for(args.project_path, args.work_dir), args.plan_id, _emit,
+                                       file_mapping=mapping, mode=args.mode, run_entry_points=args.run_entry_points)
+        sys.exit(_guarded(do_apply))
+    elif args.command == "undo":
+        sys.exit(_guarded(lambda: pipeline.undo_run(pipeline.work_dir_for(args.project_path, args.work_dir),
+                                                    args.run_id)))
+    elif args.command == "history":
+        print(json.dumps({"runs": pipeline.list_runs(pipeline.work_dir_for(args.project_path, args.work_dir))},
+                         indent=1))

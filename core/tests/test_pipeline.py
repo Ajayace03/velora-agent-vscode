@@ -110,10 +110,13 @@ class ImportRewriteTests(unittest.TestCase):
         self.assertEqual(code, source)
         self.assertEqual(warnings, [])
 
-    def test_dotted_import_without_alias_is_reported(self):
-        code, warnings = rewrite("import pkg.b\n", "main.py", self.MAPPING)
-        self.assertEqual(code, "import pkg.b\n")
-        self.assertEqual(len(warnings), 1)
+    def test_dotted_import_without_alias_and_its_uses(self):
+        # `import pkg.b` binds `pkg`; the statement and every `pkg.b.x` use are rewritten.
+        source = "import pkg.b\nimport pkg.a as pa\n\nvalue = pkg.b.thing(pkg.b.CONST)\nother = self.pkg.b\n"
+        code, warnings = rewrite(source, "main.py", self.MAPPING)
+        self.assertEqual(code, "import pkg.renamed_b\nimport pkg.a as pa\n\n"
+                               "value = pkg.renamed_b.thing(pkg.renamed_b.CONST)\nother = self.pkg.b\n")
+        self.assertEqual(warnings, [])
 
 
 class MappingValidationTests(unittest.TestCase):

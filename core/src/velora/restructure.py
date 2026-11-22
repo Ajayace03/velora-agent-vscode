@@ -13,9 +13,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import libcst as cst
-from libcst.helpers import get_full_name_for_node
-
 from velora import llm
 from velora.analysis import analyze_project
 from velora.health import format_report as format_health
@@ -24,207 +21,15 @@ from velora.ai_planner import ai_plan as plan_with_ai
 from velora.planner import data_path_warnings, offline_plan, prepare_layout
 from velora.common import (
     AGENT_VERSION, PHASE1_METADATA_FILE, add_location_args,
-    import_package_parts, module_name_for, module_names_for_existing,
-    resolve_locations,
+    module_names_for_existing, resolve_locations,
 )
 
 
-# -----------------------------------------------------------------------------
-# 2. LibCST Code Refactoring Engine (CRITICAL COMPONENT)
-# -----------------------------------------------------------------------------
-def build_module_mapping(file_mapping: dict) -> dict:
-    """Map each internal module's old dotted name(s) to its new dotted name.
+# The import rewriter lives in velora.rewrite; re-exported here for compatibility.
+from velora.rewrite import (  # noqa: E402
+    ImportRefactorTransformer, RewriteReport, build_module_mapping, rewrite_project_copy,
+)
 
-    New names follow the src layout (src/pkg/mod.py -> pkg.mod). Old modules under
-    src/ are reachable by both `src.pkg.mod` and `pkg.mod`; a name that belongs to
-    another module exactly (e.g. a root-level module) takes precedence.
-    """
-    exact, alternates = {}, {}
-    for src, dst in file_mapping.items():
-        new = module_name_for(dst)
-        names = module_names_for_existing(src)
-        if not new or not names:
-            continue
-        exact[names[0]] = new
-        for alt in names[1:]:
-            alternates.setdefault(alt, new)
-    return {**alternates, **exact}
-
-
-def _dotted_node(name: str):
-    """Build the LibCST node for a dotted module name such as 'src.utils'."""
-    parts = name.split(".")
-    node = cst.Name(parts[0])
-    for part in parts[1:]:
-        node = cst.Attribute(value=node, attr=cst.Name(part))
-    return node
-
-
-class ImportRefactorTransformer(cst.CSTTransformer):
-    """
-    A LibCST transformer that rewrites a file's imports of other project modules after
-    the files are moved. This is the core logic that prevents the restructured project
-    from breaking.
-
-    Handles absolute imports (`import utils`, `from utils import x`) and relative imports
-    (`from .utils import x`). New absolute imports are rooted at the project root
-    (e.g. `from src.utils import x`), so scripts run from the root as `python -m src.main`.
-    Anything it cannot resolve confidently is left untouched and reported in `warnings`.
-    """
-    def __init__(self, current_file_rel_path: str, file_mapping: dict, module_mapping: dict):
-        self.current_file_rel_path = current_file_rel_path
-        self.module_mapping = module_mapping
-        # The package containing a file is its directory (also true for __init__.py).
-        self.old_package = current_file_rel_path.split("/")[:-1]
-        # New imports are written in src-layout terms (src/ is not a package).
-        self.new_package = import_package_parts(file_mapping[current_file_rel_path])
-        self.warnings = []
-
-    def _absolute_candidates(self, name: str):
-        """Old dotted names an absolute import could refer to.
-
-        Run from the project root, `import utils` finds the root-level `utils`; run as a
-        script, it finds `utils` next to the script. Root-level wins when both exist.
-        """
-        candidates = [name]
-        if self.old_package:
-            candidates.append(".".join(self.old_package + [name]))
-        return candidates
-
-    # --- `import a`, `import a.b as c` ------------------------------------------------
-    def leave_Import(self, original_node: cst.Import, updated_node: cst.Import) -> cst.Import:
-        new_names = []
-        changed = False
-        for alias in updated_node.names:
-            full = get_full_name_for_node(alias.name)
-            new = next((self.module_mapping[c] for c in self._absolute_candidates(full)
-                        if c in self.module_mapping), None)
-            if new is None or new == full:
-                new_names.append(alias)
-                continue
-            if alias.asname is None and "." in full:
-                # `import a.b` binds the name `a`; no single rewrite keeps that binding.
-                self.warnings.append(f"left `import {full}` unchanged (now {new}); update it by hand")
-                new_names.append(alias)
-                continue
-            asname = alias.asname or cst.AsName(name=cst.Name(full))
-            new_names.append(alias.with_changes(name=_dotted_node(new), asname=asname))
-            changed = True
-        return updated_node.with_changes(names=new_names) if changed else updated_node
-
-    # --- `from a import b`, `from .a import b` ----------------------------------------
-    def leave_ImportFrom(self, original_node: cst.ImportFrom, updated_node: cst.ImportFrom) -> cst.ImportFrom:
-        module = get_full_name_for_node(updated_node.module) if updated_node.module else ""
-        is_relative = bool(updated_node.relative)
-
-        if is_relative:
-            level = len(updated_node.relative)
-            if level - 1 > len(self.old_package):
-                return updated_node  # Points above the project root; leave it alone.
-            base_parts = self.old_package[:len(self.old_package) - (level - 1)]
-            if module:
-                base_parts = base_parts + module.split(".")
-            old_bases = [".".join(base_parts)]
-        else:
-            old_bases = self._absolute_candidates(module)
-
-        resolved = None
-        for base in old_bases:
-            resolved = self._resolve_from(base, updated_node.names)
-            if resolved:
-                break
-        if not resolved:
-            return updated_node  # External library or unresolvable: leave as is.
-
-        new_from, new_names = resolved
-        if not new_from:
-            self.warnings.append(
-                f"left `{cst.Module([]).code_for_node(original_node)}` unchanged; "
-                "its target moved to the project root")
-            return updated_node
-
-        if is_relative:
-            target = new_from.split(".")
-            common = 0
-            while (common < len(self.new_package) and common < len(target)
-                   and self.new_package[common] == target[common]):
-                common += 1
-            if common > 0:
-                rest = target[common:]
-                return updated_node.with_changes(
-                    relative=[cst.Dot() for _ in range(len(self.new_package) - common + 1)],
-                    module=_dotted_node(".".join(rest)) if rest else None,
-                    names=new_names,
-                )
-            # No shared package any more, so a relative import cannot express it.
-
-        if not is_relative and new_from == module and new_names is updated_node.names:
-            return updated_node
-        return updated_node.with_changes(relative=[], module=_dotted_node(new_from), names=new_names)
-
-    def _resolve_from(self, base: str, names):
-        """Find where `from <base> import <names>` must point after the move.
-
-        Returns (new_from_module, new_names) or None if `base` is not a project module.
-        Each imported name may itself be a submodule (`from pkg import mod`).
-        """
-        if isinstance(names, cst.ImportStar):
-            return (self.module_mapping[base], names) if base in self.module_mapping else None
-
-        new_from = None
-        new_names = []
-        names_changed = False
-        for alias in names:
-            name = get_full_name_for_node(alias.name)
-            submodule = f"{base}.{name}" if base else name
-            if submodule in self.module_mapping:
-                new_module = self.module_mapping[submodule]
-                target_from, _, new_name = new_module.rpartition(".")
-                asname = alias.asname
-                if new_name != name and asname is None:
-                    asname = cst.AsName(name=cst.Name(name))  # Keep the name the code uses.
-                if new_name != name or asname is not alias.asname:
-                    alias = alias.with_changes(name=cst.Name(new_name), asname=asname)
-                    names_changed = True
-            elif base in self.module_mapping:
-                target_from = self.module_mapping[base]
-            else:
-                return None
-            if new_from is None:
-                new_from = target_from
-            elif new_from != target_from:
-                self.warnings.append(f"names imported from '{base}' now live in different modules; "
-                                     "split that import by hand")
-                return None
-            new_names.append(alias)
-        return new_from, (new_names if names_changed else names)
-
-
-def refactor_imports_in_project(project_copy_root: Path, file_mapping: dict):
-    """
-    Iterates through all Python files in the temporary project copy and refactors their
-    imports in-place before they are moved.
-    """
-    module_mapping = build_module_mapping(file_mapping)
-    rewritten = 0
-    for src_rel_path in file_mapping.keys():
-        if not src_rel_path.endswith(".py"):
-            continue
-
-        file_abs_path = project_copy_root / src_rel_path
-        try:
-            source_code = file_abs_path.read_text(encoding="utf-8")
-            tree = cst.parse_module(source_code)
-            transformer = ImportRefactorTransformer(src_rel_path, file_mapping, module_mapping)
-            modified_tree = tree.visit(transformer)
-            if modified_tree.code != source_code:
-                file_abs_path.write_text(modified_tree.code, encoding="utf-8")
-                rewritten += 1
-            for warning in transformer.warnings:
-                print(f"⚠️ {src_rel_path}: {warning}")
-        except Exception as e:
-            print(f"⚠️ Could not parse or refactor {src_rel_path}: {e}")
-    print(f"Rewrote imports in {rewritten} file(s).")
 
 # -----------------------------------------------------------------------------
 # 3. AI Interaction, File Operations, and Reporting
@@ -302,37 +107,41 @@ def validate_file_mapping(file_mapping: dict, discovered_files: list, output_roo
     return clean, notes
 
 
-def generate_requirements(project_path: Path, original_project_root: Path):
+def generate_requirements(target_root: Path, original_project_root: Path) -> str:
     """
-    Writes requirements.txt for the restructured project with pipreqs (based on the
-    imports in the code). If pipreqs fails, keeps the original project's requirements.txt.
+    Makes sure the restructured project has a requirements.txt. An existing file is
+    never overwritten (it may pin versions): keep the one in the new structure, else
+    copy the original project's, else generate one with pipreqs from the imports.
+    Returns "kept", "copied", "generated" or "missing".
     """
-    project_path = Path(project_path)
-    target = project_path / "requirements.txt"
+    target_root = Path(target_root)
+    target = target_root / "requirements.txt"
+    if target.exists():
+        print("👉 Keeping the project's requirements.txt.")
+        return "kept"
+    original = Path(original_project_root) / "requirements.txt"
+    if original.exists() and original.resolve() != target.resolve():
+        shutil.copyfile(original, target)
+        print("👉 Copied the original project's requirements.txt.")
+        return "copied"
     try:
         # Run pipreqs through this interpreter: the agent's venv Scripts/bin folder is not
         # on PATH, so a bare "pipreqs" command is usually not found.
         # Output is captured so its log lines on stderr don't show up as agent errors.
         subprocess.run(
-            [sys.executable, "-m", "pipreqs.pipreqs", str(project_path), "--force", "--encoding", "utf-8"],
+            [sys.executable, "-m", "pipreqs.pipreqs", str(target_root), "--encoding", "utf-8"],
             capture_output=True, text=True, check=True,
         )
-        print("✅ requirements.txt generated using pipreqs")
-        return
+        print("✅ requirements.txt generated from the code's imports (pipreqs).")
+        return "generated"
     except subprocess.CalledProcessError as e:
         details = (e.stderr or e.stdout or "").strip().splitlines()
         print(f"⚠️ pipreqs failed: {details[-1] if details else e}")
     except Exception as e:
         print(f"⚠️ pipreqs failed: {e}")
+    print("⚠️ No requirements.txt could be generated; add one by hand.")
+    return "missing"
 
-    original = Path(original_project_root) / "requirements.txt"
-    if target.exists():
-        print("👉 Keeping the requirements.txt that was moved into the new structure.")
-    elif original.exists():
-        shutil.copyfile(original, target)
-        print("👉 Copied the original project's requirements.txt.")
-    else:
-        print("⚠️ No requirements.txt could be generated; add one by hand.")
 
 def clean_requirements(req_file: Path):
     """
@@ -406,41 +215,36 @@ def prepare_output_folder(output_root: Path, project_root: Path) -> bool:
     return True
 
 
-def execute_phase2(work_dir: Path, output_root: Path, auto_confirm: bool = False,
-                   offline: bool = False, result_out: dict | None = None) -> bool:
+def plan_phase2(work_dir: Path, output_root: Path, offline: bool = False,
+                result_out: dict | None = None) -> dict | None:
     """
-    Executes the core logic of Phase 2.
-    Reads Phase 1's metadata from work_dir and writes the restructured project to
-    output_root. Returns True on success (or if the user declines), False on failure.
+    Analyses the project and builds a validated plan (nothing is written).
 
-    Args:
-        auto_confirm (bool): If True, bypasses the user confirmation prompt
-                             and proceeds with the refactoring.
-        offline (bool): Plan with persona rules and import-graph grouping; no AI calls.
-        result_out (dict): Receives the health score before restructuring, plan
-                           warnings, gitignored files and names for later checks.
+    Reads Phase 1's metadata from work_dir. Returns the plan dict ({"file_mapping",
+    "placement_reasons", "groups", "warnings", ...}) or None on failure. result_out
+    receives the project root, persona, health before, gitignored count, internal
+    module names and plan notes.
     """
     if not offline and not llm.is_configured():
         print("❌ No AI model is configured. Set a Google API key, or run in offline mode.")
-        return False
+        return None
 
     work_dir = Path(work_dir)
     output_root = Path(output_root).resolve()
     metadata_file = work_dir / PHASE1_METADATA_FILE
     if not metadata_file.exists():
         print(f"❌ Phase 1 output not found at {metadata_file}. Please run Phase 1 first.")
-        return False
-
+        return None
     try:
         metadata = json.loads(metadata_file.read_text(encoding="utf-8"))["metadata"]
         project_root = Path(metadata["project_root"]).resolve()
         persona = metadata.get("persona", "Developer")
     except (json.JSONDecodeError, KeyError) as e:
         print(f"❌ Failed to read or parse Phase 1 metadata: {e}")
-        return False
+        return None
 
     print(f"🤖 Velora Refactoring Engine v{AGENT_VERSION} ({'offline' if offline else 'AI'} planning)")
-    print(f"Loaded Phase 1 metadata for '{persona}' on project: {project_root}")
+    print(f"Project: {project_root} ({persona})")
 
     print("\nStep 1: Scanning and analyzing the project (locally)...")
     ignored = [work_dir, output_root]
@@ -448,7 +252,7 @@ def execute_phase2(work_dir: Path, output_root: Path, auto_confirm: bool = False
     inventory = analysis.inventory
     if not inventory.files:
         print("❌ No files found in the project root to refactor.")
-        return False
+        return None
     before = health_report(analysis)
     print(f"   {len(inventory.files)} files, {len(analysis.modules)} Python modules, "
           f"frameworks: {', '.join(analysis.frameworks) or 'none'}")
@@ -456,107 +260,164 @@ def execute_phase2(work_dir: Path, output_root: Path, auto_confirm: bool = False
         print(f"   {len(inventory.gitignored)} file(s) matched by .gitignore are not restructured "
               f"(e.g. {', '.join(inventory.gitignored[:3])}).")
     print("   " + format_health(before).replace("\n", "\n   "))
-    if result_out is not None:
-        result_out.update({
-            "health_before": before,
-            "gitignored": len(inventory.gitignored),
-            "internal_names": sorted({n.split(".")[0] for p in analysis.modules
-                                      for n in module_names_for_existing(p)}),
-        })
+    info = {
+        "project_root": str(project_root), "persona": persona, "health_before": before,
+        "gitignored": len(inventory.gitignored),
+        "internal_names": sorted({n.split(".")[0] for p in analysis.modules for n in module_names_for_existing(p)}),
+    }
 
     if offline:
         print("\nStep 2: Planning the new structure with persona rules and import-graph grouping...")
-        plan = offline_plan(analysis, persona, project_root)
-        ai_plan = plan.as_dict()
-        for group in plan.groups:
-            print(f"   group {group.id} '{group.label}': {', '.join(group.names)}")
+        plan = offline_plan(analysis, persona, project_root).as_dict()
     else:
         print("\nStep 2: Planning the new structure (rules and grouping locally, one compact AI call)...")
-        ai_plan = generate_ai_structure(analysis, persona, project_root, metadata)
-        if not ai_plan:
-            return False
-        for group in ai_plan.get("groups", []):
-            print(f"   group {group['id']} '{group['label']}': {len(group['modules'])} module(s)")
+        plan = generate_ai_structure(analysis, persona, project_root, metadata)
+        if not plan:
+            return None
+    for group in plan.get("groups", []):
+        print(f"   group {group['id']} '{group['label']}': {len(group['modules'])} module(s)")
 
     invalid_plan_file = work_dir / "phase2_invalid_plan.json"
-    mapping = ai_plan.get("file_mapping")
+    mapping = plan.get("file_mapping")
     if not isinstance(mapping, dict) or not all(isinstance(k, str) and isinstance(v, str)
                                                  for k, v in mapping.items()):
         print("❌ The AI plan has no usable file mapping.")
-        invalid_plan_file.write_text(json.dumps(ai_plan, indent=2), encoding="utf-8")
-        return False
-    print("✅ Plan ready.")
+        invalid_plan_file.write_text(json.dumps(plan, indent=2), encoding="utf-8")
+        return None
 
-    discovered_files = inventory.paths()
-    file_mapping, notes = validate_file_mapping(ai_plan["file_mapping"], discovered_files, output_root)
+    file_mapping, notes = validate_file_mapping(mapping, inventory.paths(), output_root)
     for note in notes:
         print(f"⚠️ {note}")
     if file_mapping is None:
-        print("❌ The AI plan cannot be applied safely.")
-        invalid_plan_file.write_text(json.dumps(ai_plan, indent=2), encoding="utf-8")
-        return False
-    ai_plan["file_mapping"] = file_mapping
-    ai_plan["warnings"] = data_path_warnings(file_mapping, analysis)
-    for warning in ai_plan["warnings"]:
-        print(f"⚠️ {warning}")
+        print("❌ The plan cannot be applied safely.")
+        invalid_plan_file.write_text(json.dumps(plan, indent=2), encoding="utf-8")
+        return None
+    plan["file_mapping"] = file_mapping
+    plan["warnings"] = data_path_warnings(file_mapping, analysis)
+    plan["notes"] = notes
+    info["plan_warnings"] = plan["warnings"]
+    info["notes"] = notes
     if result_out is not None:
-        result_out["plan_warnings"] = ai_plan["warnings"]
+        result_out.update(info)
+    moving = sum(1 for s, d in file_mapping.items() if s != d)
+    print(f"✅ Plan ready: {moving} of {len(file_mapping)} file(s) move.")
+    return plan
 
-    print("\nProposed File Structure Changes:")
+
+def _prune_empty_dirs(root: Path, folders: set[Path]) -> None:
+    """Removes now-empty folders left behind by moves (never root itself)."""
+    for folder in sorted(folders, key=lambda f: len(f.parts), reverse=True):
+        current = folder
+        while current != root and root in current.parents:
+            try:
+                current.rmdir()  # only succeeds when empty
+            except OSError:
+                break
+            current = current.parent
+
+
+def apply_phase2(project_root: Path, work_dir: Path, output_root: Path, plan: dict, persona: str,
+                 in_place: bool = False, originals_dir: Path | None = None) -> dict:
+    """
+    Applies a validated plan. Files are copied to a temporary folder, rewritten there
+    (imports, data paths, notebooks, configs), then written out:
+    - copy mode: into output_root (a fresh Velora output folder);
+    - in place (git-branch mode): sources are removed and destinations written in the
+      project itself; the caller commits or rolls back with git.
+    Originals of rewritten files are saved in originals_dir (for diffs). Raises on failure.
+    """
+    project_root = Path(project_root).resolve()
+    work_dir = Path(work_dir)
+    file_mapping: dict[str, str] = plan["file_mapping"]
+    target_root = project_root if in_place else Path(output_root).resolve()
+
+    temp = work_dir / "temp_project_for_refactor"
+    if temp.exists():
+        shutil.rmtree(temp)
+    for rel in file_mapping:
+        copy = temp / rel
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(project_root / rel, copy)
+
+    print("\n--- Applying Changes ---")
+    print("Step A: Rewriting imports, data-file paths, notebooks and config files...")
+    report = rewrite_project_copy(temp, file_mapping)
+    print(f"   Rewrote {len(report.python_files)} Python file(s), {len(report.notebooks)} notebook(s), "
+          f"{len(report.config_files)} config file(s), {len(report.data_paths)} data-file path(s).")
+    for line in report.data_paths:
+        print(f"   path: {line}")
+    for warning in report.warnings:
+        print(f"⚠️ {warning}")
+
+    if originals_dir is not None:
+        for rel in report.changed_files:
+            saved = Path(originals_dir) / rel
+            saved.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(project_root / rel, saved)
+
+    print("Step B: Writing the new structure" + (" in place..." if in_place else f" to {target_root}..."))
+    moved_from: set[Path] = set()
+    if in_place:
+        for src, dst in file_mapping.items():
+            if src != dst:
+                (project_root / src).unlink()
+                moved_from.add((project_root / src).parent)
     for src, dst in file_mapping.items():
-        print(f"  - {src}  ->  {dst}")
+        destination = target_root / dst
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(temp / src, destination)
+    if in_place:
+        _prune_empty_dirs(project_root, moved_from)
+    shutil.rmtree(temp, ignore_errors=True)
 
+    print("Step C: Checking requirements.txt...")
+    requirements = generate_requirements(target_root, project_root)
+    if requirements == "generated":
+        clean_requirements(target_root / "requirements.txt")
+
+    print("Step D: Saving the refactor report...")
+    report_root = work_dir / "last_run" if in_place else target_root
+    report_root.mkdir(parents=True, exist_ok=True)
+    save_refactor_report(report_root, plan, persona)
+
+    changed = set(report.changed_files)
+    changes = [{"from": s, "to": d, "rewritten": s in changed,
+                "original": str(Path(originals_dir) / s) if originals_dir and s in changed else None}
+               for s, d in sorted(file_mapping.items())]
+    return {"rewrites": report.as_dict(), "dataPaths": report.data_paths, "changes": changes,
+            "requirements": requirements}
+
+
+def execute_phase2(work_dir: Path, output_root: Path, auto_confirm: bool = False,
+                   offline: bool = False, result_out: dict | None = None) -> bool:
+    """
+    Plans and applies in copy mode (kept for the CLI phase scripts and tests).
+    Returns True on success (or if the user declines), False on failure.
+    """
+    info: dict = {}
+    plan = plan_phase2(work_dir, output_root, offline, info)
+    if result_out is not None:
+        result_out.update(info)
+    if plan is None:
+        return False
     if auto_confirm:
         print("\nAuto-confirming to apply the structure.")
     elif input("\nDo you want to apply this structure? (y/n): ").strip().lower() != 'y':
         print("Operation aborted by user.")
         return True  # Aborting is a successful exit, not a failure.
-
-    # --- Start Refactoring Process ---
+    project_root = Path(info["project_root"])
+    output_root = Path(output_root).resolve()
     if not prepare_output_folder(output_root, project_root):
         return False
-
-    # Copy only the files being restructured (not gitignored data, venvs, caches...).
-    temp_project_copy = work_dir / "temp_project_for_refactor"
-    if temp_project_copy.exists():
-        shutil.rmtree(temp_project_copy)
-    for rel in file_mapping:
-        target = temp_project_copy / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(project_root / rel, target)
-    print(f"\nCreated temporary copy at '{temp_project_copy}' for safe refactoring.")
-
-    print("\n--- Applying Changes ---")
-    print("\nStep A (CRITICAL): Refactoring Python imports in the project copy...")
-    refactor_imports_in_project(temp_project_copy, file_mapping)
-    print("✅ Import refactoring complete.")
-
-    print("\nStep B: Moving refactored files to the new structure...")
-    for src_rel, dst_rel in file_mapping.items():
-        src_abs = temp_project_copy / src_rel
-        dst_abs = output_root / dst_rel
-        if not src_abs.exists(): 
-            print(f"⚠️ Source file not found in temp copy, skipping: {src_rel}")
-            continue
-        try:
-            dst_abs.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(src_abs), str(dst_abs))
-        except Exception as e:
-            print(f"❌ Error moving {src_rel} -> {dst_rel}: {e}")
-    print("✅ File movement complete.")
-    
-    shutil.rmtree(temp_project_copy)
-    print(f"Cleaned up temporary directory '{temp_project_copy}'.")
-
-    print("\nStep C: Generating and cleaning requirements.txt for the new project...")
-    generate_requirements(output_root, project_root)
-    clean_requirements(output_root / "requirements.txt")
-
-    print("\nStep D: Saving refactor report...")
-    save_refactor_report(output_root, ai_plan, persona)
-
+    try:
+        applied = apply_phase2(project_root, work_dir, output_root, plan, info["persona"])
+    except Exception:
+        shutil.rmtree(output_root, ignore_errors=True)  # never leave a half-written output
+        raise
+    if result_out is not None:
+        result_out["applied"] = applied
     print(f"\n✅ Phase 2 complete! Your newly structured project is ready at: {output_root}")
-    return True  # Signal success
+    return True
 
 
 def main():

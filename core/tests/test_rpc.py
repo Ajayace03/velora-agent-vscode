@@ -98,6 +98,29 @@ class RpcTests(unittest.TestCase):
         self.assertEqual(self.session.request("shutdown")["result"], {})
         self.assertEqual(self.session.proc.wait(timeout=10), 0)
 
+    def test_plan_apply_history_undo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp) / "proj"
+            write_files(project, {"app.py": "import lib\n", "lib.py": "", "data.csv": "a\n"})
+            work = str(Path(tmp) / "work")
+            self.session.request("initialize")
+            plan = self.session.request("plan", {"projectPath": str(project), "workDir": work,
+                                                 "persona": "Developer", "painPoints": "x", "useCases": "y",
+                                                 "offline": True})["result"]
+            self.assertFalse((project / "structured_project").exists())   # planning writes nothing
+            self.assertFalse(plan["git"]["isRepo"])
+            mapping = dict(plan["fileMapping"], **{"data.csv": "data/input/data.csv"})   # user edit
+            applied = self.session.request("apply", {"planId": plan["planId"], "workDir": work,
+                                                     "fileMapping": mapping, "mode": "copy"})["result"]
+            self.assertTrue((Path(applied["outputPath"]) / "data/input/data.csv").exists())
+            runs = self.session.request("history", {"workDir": work})["result"]["runs"]
+            self.assertEqual([r["status"] for r in runs], ["applied"])
+            undone = self.session.request("undo", {"workDir": work})["result"]
+            self.assertEqual(undone["runId"], applied["runId"])
+            self.assertFalse((project / "structured_project").exists())
+            bad = self.session.request("apply", {"planId": "nope", "workDir": work})
+            self.assertEqual(bad["error"]["code"], -32602)
+
     def test_errors(self):
         self.assertEqual(self.session.request("nope")["error"]["code"], -32601)
         bad = self.session.request("run", {"projectPath": ".", "persona": "Wizard", "painPoints": "x", "useCases": "y"})
