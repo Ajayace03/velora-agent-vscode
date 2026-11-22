@@ -30,6 +30,24 @@ class FakeProvider:
         return ModelResult(text=answer, usage=usage)
 
 
+def smart_responder(prompt, schema):
+    """Plausible answers for Velora's AI calls: a folder per group for the planner
+    (named after the group's first module), short prose for the docs."""
+    import re
+    name = getattr(schema, "__name__", "")
+    if name == "GroupPlan":
+        folders = []
+        for gid, modules in re.findall(r"^(g\d+) \| ([^|\n]+)", prompt, flags=re.M):
+            first = modules.split(",")[0].strip()
+            folders.append({"folder": f"feature_{first}", "groups": [gid], "reason": f"Code around {first}."})
+        return {"folders": folders}
+    if name == "DocsProse":
+        return {"description": "AI-written description of the project.",
+                "features": ["Does one thing well", "Does another thing"],
+                "folder_purposes": [], "workflow_overview": "AI-written overview."}
+    return "Fake AI text."
+
+
 def write_files(root: Path, files: dict) -> None:
     for rel, text in files.items():
         path = root / rel

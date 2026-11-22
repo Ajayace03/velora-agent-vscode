@@ -4,7 +4,9 @@ One JSON message per line. stdout carries only protocol messages: anything the
 pipeline prints is forwarded as `log` notifications.
 
 Methods:      initialize {model?}            -> {name, version, python, protocolVersion, model}
-              run {projectPath, persona, ..., offline?} -> {outputPath, issues, usage, health, warnings, ...}
+              estimate {projectPath, persona, painPoints?, useCases?, offline?} -> {plan, docs, total, aiCalls}
+              run {projectPath, persona, ..., offline?, maxTokens?} -> {outputPath, issues, usage, health,
+                                                                        warnings, budget, ...}
               shutdown                        -> {}
 Notifications: progress {phase, status, message}, log {message}
 """
@@ -16,10 +18,13 @@ import platform
 import sys
 import threading
 import traceback
+from types import SimpleNamespace
 from typing import Any, TextIO
 
 from velora import __version__, llm
-from velora.pipeline import PipelineError, RunOptions, run_pipeline
+from velora.common import PERSONAS, resolve_locations
+from velora.estimate import estimate_run
+from velora.pipeline import PipelineError, RunOptions, run_pipeline, split_list
 from velora.providers.base import ProviderError
 
 PROTOCOL_VERSION = 1
@@ -60,6 +65,7 @@ _RUN_PARAMS = {
     "projectPath": "project_path", "persona": "persona", "painPoints": "pain_points",
     "useCases": "use_cases", "successMetrics": "success_metrics", "workDir": "work_dir",
     "outputDir": "output_dir", "runEntryPoints": "run_entry_points", "offline": "offline",
+    "maxTokens": "max_tokens",
 }
 
 
@@ -106,6 +112,22 @@ class RpcServer:
 
         return run_pipeline(options, emit)
 
+    def _estimate(self, params: dict) -> dict:
+        allowed = {"projectPath", "persona", "painPoints", "useCases", "workDir", "outputDir", "offline"}
+        unknown = set(params) - allowed
+        if unknown:
+            raise ValueError(f"unknown parameter(s): {', '.join(sorted(unknown))}")
+        if params.get("persona") not in PERSONAS:
+            raise ValueError(f"persona must be one of: {', '.join(PERSONAS)}")
+        project_root, work_dir, output_root = resolve_locations(SimpleNamespace(
+            project_path=params.get("projectPath"), work_dir=params.get("workDir"),
+            output_dir=params.get("outputDir")))
+        if not project_root.is_dir():
+            raise ValueError(f"project folder not found: {project_root}")
+        return estimate_run(project_root, params["persona"], split_list(params.get("painPoints", "")),
+                            split_list(params.get("useCases", "")), [work_dir, output_root],
+                            bool(params.get("offline")))
+
     def _shutdown(self, params: dict) -> dict:
         self._running = False
         return {}
@@ -124,7 +146,8 @@ class RpcServer:
 
         request_id = request.get("id")
         params = request.get("params") or {}
-        handler = {"initialize": self._initialize, "run": self._run, "shutdown": self._shutdown}.get(request["method"])
+        handler = {"initialize": self._initialize, "estimate": self._estimate, "run": self._run,
+                   "shutdown": self._shutdown}.get(request["method"])
         if handler is None:
             if request_id is not None:
                 self._respond(request_id, error={"code": METHOD_NOT_FOUND,

@@ -80,10 +80,13 @@ class RpcTests(unittest.TestCase):
             self.assertNotIn("error", response, response)
             result = response["result"]
             self.assertEqual(result["issues"], [])
-            self.assertGreater(result["usage"]["calls"], 0)
+            # Two modules: no layout decision for the AI, so only the docs call is made.
+            self.assertEqual(result["usage"]["calls"], 1)
+            self.assertEqual(result["budget"]["limit"], 10000)
+            self.assertLessEqual(result["budget"]["used"], result["budget"]["limit"])
             self.assertEqual(Path(result["outputPath"]), project / "structured_project")
-            app = (project / "structured_project" / "src" / "app.py").read_text(encoding="utf-8")
-            self.assertIn("from lib import f", app)  # src layout: lib is top-level in src/
+            app = (project / "structured_project" / "src" / "proj" / "app.py").read_text(encoding="utf-8")
+            self.assertIn("from proj.lib import f", app)  # src layout: src/proj/ is the package
 
             methods = {n["method"] for n in self.session.notifications}
             self.assertEqual(methods, {"progress", "log"})

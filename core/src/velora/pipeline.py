@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from velora import llm
 from velora.analysis import analyze_project
 from velora.common import PERSONAS, resolve_locations
+from velora.estimate import estimate_run
 from velora.health import compare, format_report, health_report
 from velora.discovery import execute_phase1
 from velora.documentation import execute_phase3
@@ -22,6 +23,8 @@ EXIT_CODE_PHASE_3_FAILED = 4
 
 Emit = Callable[[dict], None]
 
+DEFAULT_MAX_TOKENS = 10_000
+
 
 @dataclass
 class RunOptions:
@@ -34,12 +37,15 @@ class RunOptions:
     output_dir: str | None = None
     run_entry_points: bool = False
     offline: bool = False  # Plan with rules + import graph and template docs: no AI calls.
+    max_tokens: int | None = DEFAULT_MAX_TOKENS  # Token budget for the run (None or 0: no limit).
 
     def __post_init__(self):
         if self.persona not in PERSONAS:
             raise ValueError(f"persona must be one of: {', '.join(PERSONAS)}")
         if not self.project_path:
             raise ValueError("project_path is required")
+        if self.max_tokens is not None and self.max_tokens < 0:
+            raise ValueError("max_tokens must be 0 (no limit) or positive")
 
 
 class PipelineError(Exception):
@@ -77,11 +83,20 @@ def run_pipeline(options: RunOptions, emit: Emit) -> dict:
     "gitignored", "offline"}; raises PipelineError."""
     project_root, work_dir, output_root = resolve_locations(SimpleNamespace(
         project_path=options.project_path, work_dir=options.work_dir, output_dir=options.output_dir))
-    llm.reset_usage()
+    if not options.offline and not llm.is_configured():
+        raise PipelineError(1, EXIT_CODE_PHASE_1_FAILED,
+                            "No AI model is configured. Set a Google API key, or run in offline mode.")
+    limit = None if options.offline or not options.max_tokens else options.max_tokens
+    llm.reset_usage(limit)
     model = "offline (no AI)" if options.offline else llm.describe()
 
     _progress(emit, 0, "Initializing", "Starting the refactoring process...")
     print(f"Project: {project_root}\nOutput:  {output_root}\nWork files: {work_dir}\nModel: {model}")
+    estimate = estimate_run(project_root, options.persona, split_list(options.pain_points),
+                            split_list(options.use_cases), [work_dir, output_root], options.offline)
+    if not options.offline:
+        print(f"Estimated AI usage: about {estimate['total']} tokens in {estimate['aiCalls']} call(s)"
+              + (f" (budget {limit})" if limit else " (no budget limit)"))
     print("-" * 50)
 
     _run_phase(emit, 1, "Discovery & Strategy", EXIT_CODE_PHASE_1_FAILED, execute_phase1,
@@ -116,10 +131,14 @@ def run_pipeline(options: RunOptions, emit: Emit) -> dict:
         print("  " + format_report(after).replace("\n", "\n  "))
     print(f"AI usage: {usage['totalTokens']} tokens in {usage['calls']} call(s) "
           f"({usage['inputTokens']} in, {usage['outputTokens']} out, {usage['thinkingTokens']} thinking)")
+    for note in llm.skipped:
+        print(f"ℹ️ Skipped to stay within the budget: {note}")
     summary = f"Agent finished! Your new project is ready at: {output_root}"
     if issues:
         summary += f" ({len(issues)} smoke-test issue(s), see the log)"
     _progress(emit, 0, "Complete", summary)
     return {"outputPath": str(output_root), "issues": issues, "usage": usage, "health": health,
             "warnings": phase2.get("plan_warnings", []), "gitignored": phase2.get("gitignored", 0),
-            "offline": options.offline}
+            "offline": options.offline,
+            "budget": {"limit": limit, "estimated": estimate["total"], "used": usage["totalTokens"],
+                       "skipped": list(llm.skipped)}}

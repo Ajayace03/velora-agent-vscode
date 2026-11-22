@@ -1,9 +1,12 @@
 """The single entry point the pipeline uses to call an AI model.
 
-Holds the active provider and adds up token usage across a run.
+Holds the active provider, adds up token usage across a run, and enforces the
+run's token budget: a call that would go over it is not sent (BudgetExceeded),
+and the caller falls back to its no-AI path.
 """
 from __future__ import annotations
 
+import math
 import os
 
 from pydantic import BaseModel
@@ -12,6 +15,17 @@ from velora.providers.base import ModelProvider, ModelResult, ProviderError, Thi
 
 _provider: ModelProvider | None = None
 usage = Usage()
+budget_limit: int | None = None     # total tokens allowed for this run (None = no limit)
+skipped: list[str] = []             # AI steps skipped to stay within the budget
+
+
+class BudgetExceeded(ProviderError):
+    """Sending this prompt would exceed the run's token budget."""
+
+
+def estimate_tokens(text: str) -> int:
+    """Rough token count (about 4 characters per token for English text and code)."""
+    return math.ceil(len(text) / 4)
 
 
 def configure(provider: ModelProvider | None) -> None:
@@ -39,15 +53,33 @@ def describe() -> str:
     return f"{_provider.name} ({_provider.model})" if _provider else "not configured"
 
 
-def reset_usage() -> None:
-    global usage
+def reset_usage(limit: int | None = None) -> None:
+    """Starts a new run: clears usage and skipped steps, and sets the token budget."""
+    global usage, budget_limit, skipped
     usage = Usage()
+    budget_limit = limit
+    skipped = []
 
 
-def complete(prompt: str, *, schema: type[BaseModel] | None = None, thinking: Thinking = "low") -> ModelResult:
-    """Calls the configured model and records its token usage."""
+def remaining() -> int | None:
+    return None if budget_limit is None else max(0, budget_limit - usage.total_tokens)
+
+
+def complete(prompt: str, *, schema: type[BaseModel] | None = None, thinking: Thinking = "low",
+             expected_output: int = 500, step: str = "AI call") -> ModelResult:
+    """Calls the configured model and records its token usage.
+
+    `expected_output` is the caller's estimate of output + thinking tokens; with the
+    prompt's estimate it decides whether the call fits the remaining budget.
+    """
     if not is_configured():
         raise ProviderError("No AI model is configured. Set a Google API key.")
+    needed = estimate_tokens(prompt) + expected_output
+    left = remaining()
+    if left is not None and needed > left:
+        skipped.append(f"{step}: needs about {needed} tokens, {left} left in the budget")
+        raise BudgetExceeded(f"{step} skipped: it needs about {needed} tokens and only {left} are left "
+                             f"of the {budget_limit}-token budget.")
     result = _provider.complete(prompt, schema=schema, thinking=thinking)
     usage.add(result.usage)
     return result

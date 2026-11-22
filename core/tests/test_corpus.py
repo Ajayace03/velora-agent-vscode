@@ -116,5 +116,67 @@ class CorpusTests(unittest.TestCase):
         self.assertIn("from src_cycle.engine import run", run)
 
 
+class CorpusAiModeTests(unittest.TestCase):
+    """M2 exit criterion: AI mode stays within a few thousand tokens per project.
+
+    A fake provider answers (no network); input tokens are estimated from the prompts
+    actually sent. Output tokens are bounded by the response schemas' length limits.
+    """
+    results: dict = {}
+
+    @classmethod
+    def setUpClass(cls):
+        from helpers import FakeProvider, smart_responder
+        cls._tmp = tempfile.TemporaryDirectory()
+        base = Path(cls._tmp.name)
+        for project, (persona, run_entries) in PROJECTS.items():
+            provider = FakeProvider(smart_responder)
+            llm.configure(provider)
+            source = base / project
+            shutil.copytree(CORPUS / project, source)
+            result = run_pipeline(RunOptions(
+                project_path=str(source), persona=persona, pain_points="messy imports, no docs",
+                use_cases="clean layout, documentation", work_dir=str(base / f"{project}-work"),
+                run_entry_points=run_entries,
+            ), emit=lambda entry: None)
+            sent = sum(llm.estimate_tokens(c["prompt"]) for c in provider.calls)
+            cls.results[project] = (result, provider.calls, sent)
+        llm.configure(None)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def test_token_use_per_project(self):
+        sent = []
+        for project, (result, calls, input_tokens) in self.results.items():
+            with self.subTest(project=project):
+                self.assertLessEqual(len(calls), 2)                  # at most: plan + docs
+                self.assertLessEqual(input_tokens, 3000)
+                self.assertLessEqual(result["budget"]["estimated"], result["budget"]["limit"])
+                self.assertEqual(result["budget"]["skipped"], [])
+                sent.append(input_tokens)
+        sent.sort()
+        self.assertLessEqual(sent[len(sent) // 2], 1500, sent)       # median input tokens
+
+    def test_results_are_still_correct(self):
+        for project, (result, _, _) in self.results.items():
+            with self.subTest(project=project):
+                health = result["health"]
+                self.assertEqual(health["metrics"]["unresolvedImports"]["after"], 0, health)
+                self.assertGreaterEqual(health["after"], health["before"], health)
+        for project, (_, run_entries) in PROJECTS.items():
+            if run_entries:
+                self.assertEqual(self.results[project][0]["issues"], [], project)
+
+    def test_ai_only_where_it_decides_something(self):
+        for project, (_, calls, _) in self.results.items():
+            schemas = [c["schema"].__name__ for c in calls]
+            with self.subTest(project=project):
+                self.assertEqual(schemas[-1], "DocsProse")
+                # Only the Flask API has enough loose modules for a layout decision.
+                self.assertEqual("GroupPlan" in schemas, project == "flask_api", schemas)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -93,6 +93,12 @@
           ],
           "markdownDescription": "The Google Gemini model Velora uses. To use a model that is not listed, set `#velora.customModel#`."
         },
+        "velora.maxTokensPerRun": {
+          "type": "integer",
+          "default": 10000,
+          "minimum": 0,
+          "markdownDescription": "Most AI tokens one run may use (prompt, answer and thinking together). An AI step that would go over the budget is skipped and Velora uses its no-AI result for that step. `0` means no limit. Typical runs use 2,000–5,000 tokens."
+        },
         "velora.customModel": {
           "type": "string",
           "default": "",

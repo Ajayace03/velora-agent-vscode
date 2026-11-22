@@ -41,6 +41,7 @@ export interface RunResult {
     warnings: string[];
     gitignored: number;
     offline: boolean;
+    budget: { limit: number | null; estimated: number; used: number; skipped: string[] };
 }
 
 /** True when Velora is set to plan without any AI (no API key needed). */
@@ -155,10 +156,13 @@ export async function runAgent(
             successMetrics: input.successMetrics,
             runEntryPoints: config.get<boolean>('runEntryPoints') ?? false,
             offline,
+            maxTokens: config.get<number>('maxTokensPerRun') ?? 10000,
         }, token);
         await core.request('shutdown', {}, token).catch(() => undefined);
         output.appendLine('---------------------------------------------------');
-        const usage = offline ? 'offline, no AI used' : `AI usage: ${result.usage.totalTokens} tokens in ${result.usage.calls} call(s)`;
+        const limit = result.budget?.limit ? ` of a ${result.budget.limit}-token budget` : '';
+        const usage = offline ? 'offline, no AI used'
+            : `AI usage: ${result.usage.totalTokens} tokens in ${result.usage.calls} call(s)${limit}`;
         output.appendLine(`>>> Velora finished successfully! (${usage})`);
         return {
             status: 'success', outputPath: result.outputPath || outputDir, issues: result.issues ?? [],

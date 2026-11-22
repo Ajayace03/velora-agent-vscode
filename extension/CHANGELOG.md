@@ -30,7 +30,7 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 - Settings renamed to `velora.*` (`velora.model`, `velora.customModel`, `velora.pythonPath`, `velora.runEntryPoints`) and commands to `velora.start` / `velora.setApiKey`; 1.x settings are moved automatically and the old command IDs still work. `pythonPath` auto-detects Python when empty
 - Default model is now `gemini-4-hydrogen` (Google reroutes `gemini-2.5-flash` from 1 December 2026); `velora.model` is a dropdown with descriptions
 - AI requests use `thinking_level` instead of `temperature` (removed in newer Gemini models) and Gemini structured output with Pydantic schemas; rate limits and server errors are retried with backoff; clear messages for invalid keys, unknown models and quota limits
-- Token usage is reported after every run
+- Token usage is reported after every run; Phase 1 no longer calls the AI
 - The extension talks to the Python core over JSON-RPC (one long-lived process) instead of command-line arguments
 - Python dependencies are installed from a hash-pinned lockfile (`pip --require-hashes`)
 - Extension requires a trusted workspace
@@ -39,6 +39,10 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 - Smaller package: compressed icon, no Python caches or dev files in the .vsix
 
 ### Added
+- **Token-minimal AI**: a run makes at most two small AI calls. Everything checkable is decided locally; the AI only chooses folders for groups of related modules (a compact prompt that lists groups, never file contents) and writes a few short, length-limited prose fields for the docs. The planning call is skipped entirely when the rules already decide everything. Measured on the same projects as before: about 1.3k tokens instead of 5.7k for 30 files, 4.1k instead of 25k for 160 files, 3.2k instead of 46k for 700 files
+- **Token budget** (`velora.maxTokensPerRun`, default 10,000; `--max-tokens`): an AI step that would exceed it is skipped and its no-AI result is used; the run reports the estimate, the budget, the tokens used and any skipped steps
+- **Pre-flight estimate**: `velora estimate` and the JSON-RPC `estimate` method compute a run's expected token use locally, without calling the AI; every run logs it before starting
+- README.md and PROJECT_WORKFLOW.md are built from templates filled with facts (install and run commands, folder table, file tree, module list, a Mermaid diagram of folder dependencies), plus the AI's short prose when available
 - **Offline mode** (`velora.provider: offline`, `velora run --offline`): restructures a project with no AI and no API key, using persona rules and import-graph grouping; documentation comes from templates
 - Local project analysis: symbols, imports, entry points, the internal import graph, circular imports, unresolved imports, environment variables, data-file paths used in code, and framework detection (Django, Flask, FastAPI, Streamlit, data science)
 - Persona layouts defined in TOML files; framework rules keep Django projects in place and move Flask `templates/`/`static/` with the app
@@ -49,7 +53,7 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 - Restructured projects use the standard **src layout**: code in `src/<package>/`, imported as `<package>.…` (not `src.…`), with a `setup.py` for `pip install -e .`
 - Sample-project corpus (`corpus/`) used to test the whole pipeline offline
 - `velora` command-line tool (`velora run`, `velora rpc`, `velora version`) from the `velora-agent` Python package
-- Tests: core pipeline, analysis, Gemini provider, JSON-RPC server and the offline corpus (58); extension activation, settings migration, real-core JSON-RPC and a full offline run (10), run against both the latest VS Code and the minimum supported version (1.85)
+- Tests: core pipeline, analysis, AI planner, budget, Gemini provider, JSON-RPC server, CLI and the corpus in offline and AI mode (76); extension activation, settings migration, real-core JSON-RPC and a full offline run (10), run against both the latest VS Code and the minimum supported version (1.85)
 
 ## [1.1.1] - 2026-11-22
 

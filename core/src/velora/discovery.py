@@ -14,22 +14,11 @@ import sys
 import tomllib
 from pathlib import Path
 
-from pydantic import BaseModel
-
-from velora import llm
 from velora.common import (
     AGENT_VERSION, OUTPUT_DIR_NAME, PERSONAS, PHASE1_DOCUMENT_FILE, PHASE1_METADATA_FILE,
     add_location_args, iter_project_files, resolve_locations, strip_url_credentials,
 )
 
-
-class PainPointCluster(BaseModel):
-    name: str
-    items: list[str]
-
-
-class PainPointClusters(BaseModel):
-    clusters: list[PainPointCluster]
 
 # -----------------------------------------------------------------------------
 # Report Templates
@@ -229,27 +218,9 @@ def parse_existing_dependencies(root: Path):
 
 
 def summarize_and_cluster_pain_points(pain_points, offline: bool = False):
-    """Uses an LLM to thematically group and name pain points (skipped offline)."""
-    if len(pain_points) < 2 or offline:
-        return {"General Issues": pain_points}
-
-    # Built outside the f-string: backslashes inside f-string expressions are a
-    # SyntaxError before Python 3.12.
-    pain_points_list = "\n- ".join(pain_points)
-    prompt = (
-        "You are an expert project manager. Analyze the following user-stated pain points. "
-        "Group them into 2-3 meaningful, thematic clusters. "
-        "Give each cluster a short descriptive name and list the pain points that belong to it.\n\n"
-        f"Pain Points:\n- {pain_points_list}\n"
-    )
-    try:
-        result = llm.complete(prompt, schema=PainPointClusters, thinking="low")
-        clusters = {c.name: c.items for c in result.parsed.clusters if c.name and c.items}
-        if clusters:
-            return clusters
-    except Exception:
-        pass
-    return {"General Issues": pain_points}  # Fallback if the AI fails or returns nothing usable
+    """The user's pain points for the report. No AI call: grouping a handful of
+    phrases is not worth the tokens (they go to the planner as they are)."""
+    return {"Pain points": list(pain_points)}
 
 # -----------------------------------------------------------------------------
 # Main Flow
@@ -260,14 +231,10 @@ def execute_phase1(project_path: str, persona: str, pain_points: list, use_cases
                    offline: bool = False) -> bool:
     """
     Executes the core logic of Phase 1 and writes its outputs into work_dir.
-    Offline, no AI calls are made (the summary comes from a template).
+    Makes no AI calls: the summary is built from the collected facts.
     Takes all inputs as parameters and does not use `input()` or `sys.exit()`.
     Returns True on success, False on failure.
     """
-    if not offline and not llm.is_configured():
-        print("❌ No AI model is configured. Set a Google API key, or run in offline mode.")
-        return False
-
     project_root = Path(project_path).resolve()
     if not project_root.is_dir():
         print(f"❌ Invalid project path: {project_root}")
@@ -305,42 +272,15 @@ def execute_phase1(project_path: str, persona: str, pain_points: list, use_cases
 
     print(json.dumps(metadata, indent=2))
 
-    # --- Generate via AI with Dynamic Prompt ---
-    if not offline:
-        print("\n🧠 Asking AI Architect for an executive summary...")
-
-    # Only the git status and branch go to the AI, never the remote URL.
-    git_summary = {k: v for k, v in metadata["git_info"].items() if k in ("status", "branch")}
-    prompt = f"""
-You are an expert AI software architect. Based on the following project discovery data, please write a concise "Executive Summary" for a requirements document.
-
-The summary should:
-1. Acknowledge the user's persona and their primary pain points.
-2. Briefly interpret the project's nature based on its file "fingerprint".
-3. Propose a high-level goal for the restructuring project.
-
-**Discovery Data:**
-- **Persona:** {metadata['persona']}
-- **Pain Points:** {json.dumps(metadata['pain_points'])}
-- **Project Fingerprint:** {json.dumps(metadata['project_fingerprint'])}
-- **Git Status:** {json.dumps(git_summary)}
-- **Use Cases:** {', '.join(metadata['use_cases'])}
-
-**Output only the Executive Summary text, nothing else.**
-"""
-
-    executive_summary = "AI generation failed. A structured project will be proposed based on the collected metadata."
+    # --- Summary from the collected facts (no AI call) ---
+    kinds = ", ".join(f"{n} {k}" for k, n in metadata["project_fingerprint"].items()) or "no"
+    goals = "; ".join(use_cases) or "a clean, easy-to-navigate structure"
+    executive_summary = (
+        f"A {persona} project with {kinds} files. Goal: {goals}. Velora places files with its "
+        f"{persona} rules, groups related modules by how they import each other, rewrites imports "
+        "so the code keeps working, and documents the result."
+    )
     error_log = None
-    if offline:
-        kinds = ", ".join(f"{n} {k}" for k, n in metadata["project_fingerprint"].items())
-        executive_summary = (f"Offline analysis for a {persona} ({kinds} files). The project will be "
-                             "restructured with Velora's persona rules and import-graph grouping; no AI was used.")
-    else:
-        try:
-            executive_summary = llm.complete(prompt, thinking="low").text.strip()
-        except Exception as e:
-            error_log = str(e)
-            print(f"\n⚠️ AI summary generation failed: {e}")
 
     # --- Save Outputs ---
     tpl = TEMPLATES.get(persona, FALLBACK_TEMPLATE)

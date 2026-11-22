@@ -52,6 +52,7 @@ It uses **Google Gemini AI** to intelligently propose a clean project structure 
 - **Cancellation Support** — Cancel the agent at any time from the progress notification.
 - **Smoke Testing** — Checks the restructured project's syntax and, if you opt in, runs its entry points.
 - **Requirements Management** — Generates `requirements.txt` from the new project's imports.
+- **Token-Frugal AI** — At most two small AI calls per run, a token budget you control, and an estimate before every run. Velora never sends your file contents.
 - **Secure API Key Storage** — Your Gemini key is kept in VS Code's secure storage, not in `settings.json`.
 
 ---
@@ -140,6 +141,7 @@ Search for **"Velora"** in Settings (`Ctrl+,`):
 |---------|-------------|---------|
 | `velora.provider` | `gemini` (AI plans the structure and writes docs) or `offline` (no AI, no key) | `gemini` |
 | `velora.model` | The Gemini model Velora uses (dropdown with descriptions) | `gemini-4-hydrogen` |
+| `velora.maxTokensPerRun` | Most AI tokens a run may use; a step that would exceed it uses its no-AI result instead. `0` = no limit. Typical runs use 2,000–5,000 tokens. | `10000` |
 | `velora.customModel` | Any other Gemini model ID; overrides `velora.model` when set | *(empty)* |
 | `velora.pythonPath` | Python 3.11+ used to create Velora's environment. Leave empty to detect it automatically. | *(empty)* |
 | `velora.runEntryPoints` | Run the restructured project's entry points as a smoke test. **This executes your code**, so it is off by default. | `false` |

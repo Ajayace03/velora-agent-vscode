@@ -15,60 +15,19 @@ from pathlib import Path
 
 import libcst as cst
 from libcst.helpers import get_full_name_for_node
-from pydantic import BaseModel, Field
 
 from velora import llm
 from velora.analysis import analyze_project
 from velora.health import format_report as format_health
 from velora.health import health_report
-from velora.planner import data_path_warnings, offline_plan
+from velora.ai_planner import ai_plan as plan_with_ai
+from velora.planner import data_path_warnings, offline_plan, prepare_layout
 from velora.common import (
     AGENT_VERSION, PHASE1_METADATA_FILE, add_location_args,
-    import_package_parts, iter_project_files, module_name_for, module_names_for_existing,
+    import_package_parts, module_name_for, module_names_for_existing,
     resolve_locations,
 )
 
-
-# Schema for the AI's answer. A list of moves rather than a path-keyed object:
-# Gemini's structured output handles lists of objects reliably, arbitrary keys less so.
-class FileMove(BaseModel):
-    source: str = Field(description="Original file path, exactly as listed.")
-    destination: str = Field(description="New path inside the restructured project.")
-    reason: str = Field(default="", max_length=200, description="One short reason for the placement.")
-
-
-class StructurePlan(BaseModel):
-    moves: list[FileMove]
-
-# -----------------------------------------------------------------------------
-# 1. Enhanced File Discovery
-# -----------------------------------------------------------------------------
-def discover_and_categorize_files(root: Path, extra_ignored=()):
-    """Discovers all project files (skipping VCS, venvs, caches and Velora's own
-    folders) and categorizes them by type."""
-    categories = {
-        "Python": [".py"], "Notebook": [".ipynb"], "Data": [".csv", ".json", ".parquet", ".db", ".sqlite3"],
-        "Config": [".yaml", ".yml", ".toml", ".ini", ".env", "requirements.txt"], "Web": [".html", ".css", ".js"],
-        "Docs": [".md", ".rst"], "Container": ["Dockerfile"], "Tests": [], "Other": []
-    }
-    file_list = {}
-
-    ext_map = {ext: key for key, ext_list in categories.items() for ext in ext_list}
-
-    for p in iter_project_files(root, extra_ignored):
-        rel_path = p.relative_to(root).as_posix()
-        
-        # Heuristic for test files
-        if "test" in p.name.lower() and p.suffix == ".py":
-            category = "Tests"
-        elif p.name in categories["Container"]:
-            category = "Container"
-        else:
-            category = ext_map.get(p.suffix, "Other")
-        
-        file_list.setdefault(category, []).append(rel_path)
-        
-    return file_list
 
 # -----------------------------------------------------------------------------
 # 2. LibCST Code Refactoring Engine (CRITICAL COMPONENT)
@@ -270,70 +229,14 @@ def refactor_imports_in_project(project_copy_root: Path, file_mapping: dict):
 # -----------------------------------------------------------------------------
 # 3. AI Interaction, File Operations, and Reporting
 # -----------------------------------------------------------------------------
-def generate_ai_structure(file_categories, persona):
-    """Generates the AI prompt and calls the LLM to get the file mapping."""
-    
-    # --- NEW: More detailed and structured persona instructions ---
-    persona_instructions = {
-        "Developer": """
-- **Primary Goal**: Create a maintainable, scalable application structure.
-- **Source Code**: Place all application source code inside a `src/` directory. Inside `src/`, create sub-packages for different concerns (e.g., `api`, `core`, `utils`).
-- **Testing**: Create a top-level `tests/` directory that mirrors the structure of `src/`.
-- **Configuration**: Keep configuration files (`.toml`, `.yaml`, `.env`) at the project root.
-- **Deployment**: Place `Dockerfile` and CI/CD files (e.g., `.github/workflows`) at the project root.
-- **Documentation**: A `docs/` folder for detailed documentation and a primary `README.md` at the root.
-""",
-        "Data Scientist": """
-- **Primary Goal**: Ensure reproducibility and clear separation between data, code, and experiments.
-- **Data**: Create a `data/` directory with subfolders for different stages (e.g., `raw`, `processed`, `final`).
-- **Notebooks**: Place all Jupyter notebooks for exploration and analysis in a top-level `notebooks/` directory.
-- **Source Code**: Reusable Python code (for data processing, feature engineering, modeling) should go into a `src/` directory.
-- **Scripts**: One-off scripts for training models or running pipelines should be in `scripts/`.
-- **Models**: Saved/serialized models should be placed in a `models/` directory.
-- **Reports**: Generated outputs like plots and summary files should go in `reports/`.
-""",
-        "Researcher": """
-- **Primary Goal**: Organize work around experiments, data, and findings for publication.
-- **Experiments**: Core runnable scripts should be in an `experiments/` or `scripts/` directory.
-- **Source Code**: Place shared, reusable algorithms and utility functions in a `src/` directory.
-- **Data**: A `data/` directory is essential, with subfolders for raw and processed data.
-- **Results**: Store all outputs (plots, tables, figures) in a `results/` directory, perhaps with subfolders per experiment.
-- **Documentation**: A `docs/` or `papers/` directory is crucial for notes, literature, and manuscript drafts.
-""",
-        "Student": """
-- **Primary Goal**: Create a simple, clear, and easy-to-navigate structure. Avoid excessive complexity.
-- **Source Code**: Place main scripts in a `src/` or `source/` folder. A single `main.py` or `app.py` at the root is also acceptable if the project is small.
-- **Data/Assets**: All data files, images, or other assets should be in a single `data/` or `assets/` folder.
-- **Simplicity**: Prefer a flatter structure. Avoid nesting directories more than one or two levels deep.
-- **Clarity**: Use simple, self-explanatory folder names.
-"""
-    }
-
-    prompt = f"""
-You are an expert AI software architect tasked with refactoring a messy project. Your goal is to propose a clean, professional folder structure.
-
-**User Persona:** {persona}
-**Persona Guidance:** {persona_instructions.get(persona, persona_instructions['Developer'])}
-
-**Project Files:**
-```json
-{json.dumps(file_categories, indent=2)}
-```
-
-**Your Task:**
-Propose a move for every single file listed above: its original path (`source`), its new
-path in the clean structure (`destination`), and one short `reason`. Do not omit any files.
-"""
-    try:
-        plan = llm.complete(prompt, schema=StructurePlan, thinking="medium").parsed
-        # The rest of the pipeline works with the source -> destination mapping.
-        return {
-            "file_mapping": {m.source: m.destination for m in plan.moves},
-            "placement_reasons": {m.destination: m.reason for m in plan.moves if m.reason},
-        }
-    except Exception as e:
-        print(f"❌ AI generation failed: {e}")
-        return None
+def generate_ai_structure(analysis, persona: str, project_root: Path, metadata: dict) -> dict:
+    """Plans the structure with one compact AI call (groups -> folders); see ai_planner.
+    Falls back to the offline plan if the call fails or would exceed the token budget."""
+    layout = prepare_layout(analysis, persona, project_root)
+    plan, notes = plan_with_ai(analysis, layout, metadata)
+    for note in notes:
+        print(f"ℹ️ {note}")
+    return plan.as_dict()
 
 def validate_file_mapping(file_mapping: dict, discovered_files: list, output_root: Path):
     """
@@ -568,11 +471,12 @@ def execute_phase2(work_dir: Path, output_root: Path, auto_confirm: bool = False
         for group in plan.groups:
             print(f"   group {group.id} '{group.label}': {', '.join(group.names)}")
     else:
-        print("\nStep 2: Asking AI architect for a new project structure...")
-        file_categories = discover_and_categorize_files(project_root, ignored)
-        ai_plan = generate_ai_structure(file_categories, persona)
+        print("\nStep 2: Planning the new structure (rules and grouping locally, one compact AI call)...")
+        ai_plan = generate_ai_structure(analysis, persona, project_root, metadata)
         if not ai_plan:
             return False
+        for group in ai_plan.get("groups", []):
+            print(f"   group {group['id']} '{group['label']}': {len(group['modules'])} module(s)")
 
     invalid_plan_file = work_dir / "phase2_invalid_plan.json"
     mapping = ai_plan.get("file_mapping")

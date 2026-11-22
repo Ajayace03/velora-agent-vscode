@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from helpers import FakeProvider, write_files
+from helpers import FakeProvider, smart_responder, write_files
 
 import libcst as cst  # noqa: E402
 
@@ -153,18 +153,18 @@ class RequirementsTests(unittest.TestCase):
             self.assertEqual(req.read_text(encoding="utf-8"), "Flask==3.0\nflask-debugtoolbar\nrequests>=2\n")
 
 
-class CompactAnalysisTests(unittest.TestCase):
-    def test_stays_under_limit_and_keeps_entry_points(self):
-        metadata = {f"pkg/m{i}.py": {"role": "function_module", "docstring": "x" * 200,
-                                     "classes": [], "functions": [{"name": f"f{j}"} for j in range(40)]}
-                    for i in range(300)}
-        analysis = {"detailed_metadata": metadata, "dependency_graph": {}, "entry_points": ["pkg/m299.py"],
-                    "total_files": 300, "total_classes": 0, "total_functions": 12000}
-        text = p3.compact_analysis(analysis, max_chars=5000)
-        self.assertLessEqual(len(text), 5000)
-        summary = json.loads(text)
-        self.assertIn("pkg/m299.py", summary["files"])
-        self.assertGreater(summary["omitted_files"], 0)
+class DocsPromptTests(unittest.TestCase):
+    def test_docs_prompt_stays_small_for_large_projects(self):
+        from velora.docs_writer import build_context, build_prompt
+        metadata = {f"src/pkg/f{i % 40}/m{i}.py": {"role": "function_module", "docstring": "x" * 200,
+                                                   "classes": [], "functions": [{"name": f"f{j}"} for j in range(40)]}
+                    for i in range(600)}
+        analysis = {"detailed_metadata": metadata, "dependency_graph": {}, "entry_points": ["src/pkg/f0/m0.py"]}
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx = build_context(Path(tmp), analysis, {"persona": "Developer"}, "big", "python -m pkg", "tree")
+        prompt = build_prompt(ctx)
+        self.assertLessEqual(len(prompt), 4000)
+        self.assertNotIn("x" * 50, prompt)  # docstrings are never sent
 
 
 class EndToEndTests(unittest.TestCase):
@@ -206,7 +206,7 @@ class EndToEndTests(unittest.TestCase):
         self.work.mkdir()
         (self.work / common.PHASE1_METADATA_FILE).write_text(json.dumps(
             {"metadata": {"project_root": str(self.project), "persona": "Developer"}}), encoding="utf-8")
-        self.provider = FakeProvider(lambda prompt, schema: "# Generated docs")
+        self.provider = FakeProvider(smart_responder)
         llm.configure(self.provider)
 
     def tearDown(self):
@@ -239,9 +239,14 @@ class EndToEndTests(unittest.TestCase):
         issues = []
         self.assertTrue(p3.execute_phase3(self.work, self.out, run_entry_points=True, issues_out=issues))
         self.assertEqual(issues, [])
-        self.assertEqual({c["thinking"] for c in self.provider.calls}, {"low"})  # docs use low thinking
+        # Exactly one docs call, low thinking, structured short prose.
+        self.assertEqual([(c["schema"].__name__, c["thinking"]) for c in self.provider.calls], [("DocsProse", "low")])
         self.assertEqual((self.out / "README.original.md").read_text(encoding="utf-8"), "# my original readme\n")
-        self.assertEqual((self.out / "README.md").read_text(encoding="utf-8"), "# Generated docs")
+        readme = (self.out / "README.md").read_text(encoding="utf-8")
+        self.assertIn("AI-written description of the project.", readme)   # prose from the AI
+        self.assertIn("pip install -e .", readme)                          # facts from the template
+        self.assertIn("python -m main", readme)
+        self.assertIn("AI-written overview.", (self.out / "PROJECT_WORKFLOW.md").read_text(encoding="utf-8"))
         init = (self.out / "src" / "core" / "__init__.py").read_text(encoding="utf-8")
         self.assertNotIn("import", init)
         self.assertFalse((self.out / "__init__.py").exists())

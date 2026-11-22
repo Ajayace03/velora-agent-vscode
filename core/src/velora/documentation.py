@@ -15,14 +15,17 @@ import sys
 from pathlib import Path
 
 from velora import llm
+from velora.docs_writer import (
+    DOCS_EXPECTED_OUTPUT, DOCS_THINKING, DocsContext, DocsProse, build_context, render_readme,
+    render_workflow,
+)
+from velora.docs_writer import build_prompt as build_docs_prompt
+from velora.providers.base import ProviderError
 from velora.common import (
     AGENT_VERSION, PHASE1_METADATA_FILE, SOURCE_ROOTS, add_location_args, iter_project_files,
     module_name_for, resolve_locations,
 )
 
-# The AI prompts get a compact project summary capped at this many characters, so
-# large projects do not exceed the model's input limits.
-MAX_PROMPT_ANALYSIS_CHARS = 40_000
 REPORT_DIR_NAME = "_refactor_report"
 
 
@@ -175,52 +178,6 @@ class CodeAnalyzer:
         }
 
 
-def _first_line(text: str, limit: int = 160) -> str:
-    line = text.strip().splitlines()[0] if text.strip() else ""
-    return line[:limit]
-
-
-def compact_analysis(analysis: dict, max_chars: int = MAX_PROMPT_ANALYSIS_CHARS) -> str:
-    """A JSON summary of the analysis for AI prompts, trimmed to fit within max_chars.
-
-    Keeps file roles, one-line docstrings and class/function names, and drops detail
-    (functions, then dependencies, classes, docstrings, then whole files) until it fits.
-    """
-    files = {}
-    for path, meta in analysis['detailed_metadata'].items():
-        files[path] = {
-            'role': meta['role'],
-            'doc': _first_line(meta['docstring']),
-            'classes': [c['name'] for c in meta['classes']][:20],
-            'functions': [f['name'] for f in meta['functions'] if not f['name'].startswith('_')][:25],
-            'depends_on': analysis['dependency_graph'].get(path, [])[:10],
-        }
-    summary = {
-        'total_python_files': analysis['total_files'],
-        'entry_points': analysis['entry_points'],
-        'total_classes': analysis['total_classes'],
-        'total_functions': analysis['total_functions'],
-        'files': files,
-    }
-
-    def render():
-        return json.dumps(summary, indent=1)
-
-    for field in ('functions', 'depends_on', 'classes', 'doc'):
-        if len(render()) <= max_chars:
-            break
-        for info in files.values():
-            info.pop(field, None)
-
-    paths = list(files)
-    while len(render()) > max_chars and paths:
-        # Drop files from the end, keeping entry points as long as possible.
-        victim = next((p for p in reversed(paths) if p not in analysis['entry_points']), paths[-1])
-        paths.remove(victim)
-        files.pop(victim)
-        summary['omitted_files'] = analysis['total_files'] - len(files)
-    return render()
-
 # -----------------------------------------------------------------------------
 # 2. Missing File Generator
 # -----------------------------------------------------------------------------
@@ -368,6 +325,9 @@ setup(
 # 3. AI-Powered Documentation Agent
 # -----------------------------------------------------------------------------
 class DocumentationAgent:
+    """Writes README.md and PROJECT_WORKFLOW.md: templates filled with facts, plus one
+    short AI call for prose (skipped offline or when it would exceed the token budget)."""
+
     def __init__(self, project_root: Path, analysis: dict, phase1_metadata: dict, project_name: str,
                  offline: bool = False):
         self.project_root = project_root
@@ -375,18 +335,24 @@ class DocumentationAgent:
         self.phase1_metadata = phase1_metadata
         self.project_name = project_name
         self.offline = offline
-        self.analysis_for_prompt = compact_analysis(analysis)
+
+    def context(self) -> DocsContext:
+        return build_context(self.project_root, self.analysis, self.phase1_metadata, self.project_name,
+                             self._run_instructions(), self._generate_tree_structure())
 
     def generate_documentation(self):
-        """Generate comprehensive project documentation (from templates when offline)."""
-        print("📝 Generating professional README and documentation...")
-        if self.offline:
-            self._write_readme(self._fallback_readme())
-            self._write_workflow_doc(self._fallback_workflow())
-        else:
-            self._write_readme(self._generate_readme())
-            self._write_workflow_doc(self._generate_workflow_doc())
-        print("✅ Documentation generated.")
+        print("📝 Generating README and workflow documentation...")
+        ctx = self.context()
+        prose = None
+        if not self.offline:
+            try:
+                prose = llm.complete(build_docs_prompt(ctx), schema=DocsProse, thinking=DOCS_THINKING,
+                                     expected_output=DOCS_EXPECTED_OUTPUT, step="Documentation").parsed
+            except ProviderError as e:
+                print(f"ℹ️ {e} Writing the documentation from templates.")
+        self._write_readme(render_readme(ctx, prose))
+        self._write_workflow_doc(render_workflow(ctx, prose))
+        print("✅ Documentation generated" + (" (with AI prose)." if prose else " (from templates)."))
 
     def _run_instructions(self) -> str:
         commands = []
@@ -396,123 +362,6 @@ class DocumentationAgent:
             module = module_name_for(entry)
             commands.append(f"python -m {module}" if module else f"python {entry}")
         return "\n".join(commands) or "python main.py"
-
-    def _generate_readme(self) -> str:
-        """Generate professional README using AI."""
-        prompt = f"""
-Generate a professional, comprehensive README.md for this Python project, named "{self.project_name}".
-
-**Project Analysis (summary):**
-{self.analysis_for_prompt}
-
-**User Context:**
-- Persona: {self.phase1_metadata.get('persona', 'Developer')}
-- Pain Points: {self.phase1_metadata.get('pain_points', {})}
-- Use Cases: {self.phase1_metadata.get('use_cases', [])}
-
-**How to run it:** imports are rooted at the project folder, so entry points are run
-from the project folder as modules:
-{self._run_instructions()}
-
-Create a README that includes:
-1. Project title and description
-2. Features and capabilities (inferred from code analysis)
-3. Installation instructions (pip install -r requirements.txt)
-4. Usage examples (use the run commands above exactly)
-5. Project structure overview
-6. Contributing guidelines
-7. License information
-
-Make it professional, clear, and tailored to the user's persona and project type.
-Output only the README content in Markdown format.
-"""
-        try:
-            return llm.complete(prompt, thinking="low").text.strip()
-        except Exception as e:
-            print(f"❌ AI README generation failed: {e}")
-            return self._fallback_readme()
-
-    def _generate_workflow_doc(self) -> str:
-        """Generate project workflow documentation."""
-        prompt = f"""
-Create a detailed PROJECT_WORKFLOW.md document explaining how this Python project works.
-
-**Project Analysis (summary):**
-{self.analysis_for_prompt}
-
-**How to run it:** from the project folder,
-{self._run_instructions()}
-
-Include:
-1. Project architecture overview
-2. File organization and responsibilities
-3. Data flow and dependencies
-4. Entry points and how to run the project
-5. Key classes and functions
-6. Development workflow
-7. Testing approach
-
-Make it technical but accessible for developers joining the project.
-Output only the workflow document in Markdown format.
-"""
-        try:
-            return llm.complete(prompt, thinking="low").text.strip()
-        except Exception as e:
-            print(f"❌ Workflow generation failed: {e}")
-            return self._fallback_workflow()
-
-    def _fallback_readme(self) -> str:
-        """Fallback README template."""
-        return f'''# {self.project_name}
-
-## Description
-This project was automatically restructured and documented using Velora AI Agent.
-
-## Installation
-```bash
-pip install -r requirements.txt
-```
-
-## Usage
-Run from the project folder:
-```bash
-{self._run_instructions()}
-```
-
-## Project Structure
-```
-{self._generate_tree_structure()}
-```
-
-## Contributing
-Contributions are welcome! Please follow standard Python conventions.
-'''
-
-    def _fallback_workflow(self) -> str:
-        """Fallback workflow documentation."""
-        entry_points = "\n".join(f"- {ep}" for ep in self.analysis['entry_points']) or "- main.py"
-        return f'''# Project Workflow
-
-## Overview
-This document describes the workflow and architecture of the project.
-
-## Entry Points
-{entry_points}
-
-Run them from the project folder:
-```bash
-{self._run_instructions()}
-```
-
-## Development Workflow
-1. Make changes to source files
-2. Run tests (if available)
-3. Update documentation as needed
-4. Commit and push changes
-
-## Dependencies
-See requirements.txt for project dependencies.
-'''
 
     def _generate_tree_structure(self, limit: int = 40) -> str:
         """Generate an indented tree of the project structure (first `limit` lines)."""

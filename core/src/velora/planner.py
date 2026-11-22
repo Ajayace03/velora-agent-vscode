@@ -46,19 +46,47 @@ def _entry_folder(persona: Persona) -> str | None:
 MIN_MODULES_FOR_SUBPACKAGES = 6
 
 
-def place_loose_modules(groups: list[Group], rules: RulePlacement, analysis: ProjectAnalysis) -> tuple[dict, dict]:
-    """Destination for every loose module, plus a reason per destination folder."""
+def code_root_for(rules: RulePlacement) -> str:
+    return rules.persona.code_root.format(package=rules.package).strip("/")
+
+
+def is_script(module: str, group: Group, analysis: ProjectAnalysis, entry_folder: str | None) -> bool:
+    """A runnable script nothing imports; goes to scripts/ for personas that use it."""
+    return bool(entry_folder) and module in group.entry_points and not analysis.importers(module)
+
+
+def library_modules(groups: list[Group], rules: RulePlacement, analysis: ProjectAnalysis) -> dict[str, list[str]]:
+    entry_folder = _entry_folder(rules.persona)
+    return {g.id: [m for m in g.modules if not is_script(m, g, analysis, entry_folder)] for g in groups}
+
+
+def needs_folder_decisions(groups: list[Group], rules: RulePlacement, analysis: ProjectAnalysis) -> bool:
+    """True when there is a real layout decision for an AI to make: the persona uses
+    sub-packages, the project keeps code in a code root, and there are enough modules.
+    Otherwise every module's place is already fixed by the rules (no AI call needed)."""
+    if not code_root_for(rules) or not rules.persona.group_subpackages:
+        return False
+    library = library_modules(groups, rules, analysis)
+    return sum(len(mods) for mods in library.values()) >= MIN_MODULES_FOR_SUBPACKAGES
+
+
+def place_loose_modules(groups: list[Group], rules: RulePlacement, analysis: ProjectAnalysis,
+                        assignments: dict[str, tuple[str, str]] | None = None) -> tuple[dict, dict]:
+    """Destination for every loose module, plus a reason per destination folder.
+
+    `assignments` (from the AI planner) maps group id -> (folder, reason) for the
+    groups it decided; other groups follow the offline rules. Runnable scripts always
+    follow the persona's rule.
+    """
     persona = rules.persona
-    code_root = persona.code_root.format(package=rules.package).strip("/")
+    code_root = code_root_for(rules)
     entry_folder = _entry_folder(persona)
+    assignments = assignments or {}
     taken = {d.lower() for d in rules.mapping.values()}
     mapping: dict[str, str] = {}
     reasons: dict[str, str] = {}
 
-    def is_script(module: str, group: Group) -> bool:
-        return bool(entry_folder) and module in group.entry_points and not analysis.importers(module)
-
-    library = {g.id: [m for m in g.modules if not is_script(m, g)] for g in groups}
+    library = library_modules(groups, rules, analysis)
     use_subpackages = persona.group_subpackages and \
         sum(len(mods) for mods in library.values()) >= MIN_MODULES_FOR_SUBPACKAGES
 
@@ -78,8 +106,11 @@ def place_loose_modules(groups: list[Group], rules: RulePlacement, analysis: Pro
                 mapping[module] = module
                 taken.add(module.lower())
                 continue
-            if is_script(module, group):
+            if is_script(module, group, analysis, entry_folder):
                 claim(module, entry_folder or code_root, "Runnable scripts.")
+            elif group.id in assignments:
+                folder, reason = assignments[group.id]
+                claim(module, folder, reason or "Related modules.")
             elif use_subpackages and len(library[group.id]) >= 2:
                 claim(module, f"{code_root}/{group.label}",
                       f"Related modules ({', '.join(group.names[:4])}{'…' if len(group.names) > 4 else ''}).")
@@ -114,12 +145,24 @@ def data_path_warnings(mapping: dict, analysis: ProjectAnalysis) -> list[str]:
     return warnings
 
 
-def offline_plan(analysis: ProjectAnalysis, persona_name: str, project_root: Path,
-                 persona_file: Path | None = None) -> Plan:
+@dataclass
+class Layout:
+    """Everything decided locally before any AI call: rule placements and module groups."""
+    rules: RulePlacement
+    groups: list[Group]
+
+
+def prepare_layout(analysis: ProjectAnalysis, persona_name: str, project_root: Path,
+                   persona_file: Path | None = None) -> Layout:
     persona = load_persona(persona_name, persona_file)
     rules = place_by_rules(analysis, persona, project_root)
-    groups = group_modules(analysis, rules.loose_modules)
-    loose_mapping, loose_reasons = place_loose_modules(groups, rules, analysis)
+    return Layout(rules=rules, groups=group_modules(analysis, rules.loose_modules))
+
+
+def build_plan(analysis: ProjectAnalysis, layout: Layout,
+               assignments: dict[str, tuple[str, str]] | None = None, source: str = "offline") -> Plan:
+    rules, groups = layout.rules, layout.groups
+    loose_mapping, loose_reasons = place_loose_modules(groups, rules, analysis, assignments)
     mapping = {**rules.mapping, **loose_mapping}
     reasons = {**rules.reasons, **loose_reasons}
     keep_flask_folders_with_app(mapping, reasons, analysis)
@@ -127,6 +170,11 @@ def offline_plan(analysis: ProjectAnalysis, persona_name: str, project_root: Pat
     return Plan(
         file_mapping=mapping,
         placement_reasons={f: r for f, r in reasons.items() if f in used_folders},
-        groups=groups, package=rules.package, persona=rules.persona.name, source="offline",
+        groups=groups, package=rules.package, persona=rules.persona.name, source=source,
         warnings=data_path_warnings(mapping, analysis),
     )
+
+
+def offline_plan(analysis: ProjectAnalysis, persona_name: str, project_root: Path,
+                 persona_file: Path | None = None) -> Plan:
+    return build_plan(analysis, prepare_layout(analysis, persona_name, project_root, persona_file))

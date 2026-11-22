@@ -9,6 +9,7 @@ export GOOGLE_API_KEY=...            # PowerShell: $env:GOOGLE_API_KEY = "..."
 velora run --project-path path/to/project --persona Developer \
            --pain-points "messy imports,no docs" --use-cases "src layout,docs"
 velora run --project-path path/to/project --persona Student --offline   # no AI, no key
+velora estimate --project-path path/to/project --persona Developer      # expected AI tokens
 velora rpc                           # JSON-RPC over stdio (used by the extension)
 velora version
 ```
@@ -42,6 +43,9 @@ uv pip compile pyproject.toml --universal --python-version 3.11 --generate-hashe
 | `rules.py` + `personas/*.toml` | Persona and framework placement rules |
 | `grouping.py` | Groups loose modules by name and by import relationships |
 | `planner.py` | The offline planner (no AI) and data-path warnings |
+| `ai_planner.py` | The token-minimal AI planner: one compact call deciding folders for groups |
+| `docs_writer.py` | README / workflow templates plus one short prose call |
+| `estimate.py` | Pre-flight token estimate (no AI calls) |
 | `health.py` | Project health score (0–100) with explained deductions |
 | `llm.py` | The only way the pipeline calls an AI model; tracks token usage |
 | `providers/` | Model providers (Gemini today) |
