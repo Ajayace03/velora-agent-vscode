@@ -31,9 +31,10 @@ from velora import __version__, llm
 from velora.common import PERSONAS, resolve_locations
 from velora.estimate import estimate_run
 from velora.gitops import GitError
+from velora.verify import VerifyOptions
 from velora.pipeline import (
     PipelineError, RunOptions, apply_plan, create_plan, list_runs, run_pipeline, split_list, undo_run,
-    work_dir_for,
+    work_dir_for, verify_run,
 )
 from velora.providers.base import ProviderError
 
@@ -136,14 +137,31 @@ class RpcServer:
         return create_plan(self._options(params), self._emit)
 
     def _apply(self, params: dict) -> dict:
-        self._check(params, {"planId", "projectPath", "workDir", "fileMapping", "mode", "runEntryPoints"})
+        self._check(params, {"planId", "projectPath", "workDir", "fileMapping", "mode", "runEntryPoints", "verify"})
         mapping = params.get("fileMapping")
         if mapping is not None and not (isinstance(mapping, dict)
                                         and all(isinstance(k, str) and isinstance(v, str) for k, v in mapping.items())):
             raise ValueError("fileMapping must map paths to paths")
         return apply_plan(work_dir_for(params.get("projectPath"), params.get("workDir")), str(params.get("planId", "")),
                           self._emit, file_mapping=mapping, mode=params.get("mode", "copy"),
-                          run_entry_points=params.get("runEntryPoints"))
+                          run_entry_points=params.get("runEntryPoints"),
+                          verify=self._verify_options(params.get("verify")))
+
+    @staticmethod
+    def _verify_options(value) -> VerifyOptions | None:
+        if value is None:
+            return None
+        if not isinstance(value, dict):
+            raise ValueError("verify must be an object")
+        unknown = set(value) - {"importSmoke", "runTests", "typeChecker", "lint", "python"}
+        if unknown:
+            raise ValueError(f"unknown verify option(s): {', '.join(sorted(unknown))}")
+        return VerifyOptions.from_dict(value)
+
+    def _verify(self, params: dict) -> dict:
+        self._check(params, {"projectPath", "workDir", "runId", "verify"})
+        return verify_run(work_dir_for(params.get("projectPath"), params.get("workDir")), params.get("runId"),
+                          self._verify_options(params.get("verify")))
 
     def _undo(self, params: dict) -> dict:
         self._check(params, {"projectPath", "workDir", "runId"})
@@ -189,6 +207,7 @@ class RpcServer:
         params = request.get("params") or {}
         handler = {"initialize": self._initialize, "estimate": self._estimate, "run": self._run,
                    "plan": self._plan, "apply": self._apply, "undo": self._undo, "history": self._history,
+                   "verify": self._verify,
                    "shutdown": self._shutdown}.get(request["method"])
         if handler is None:
             if request_id is not None:

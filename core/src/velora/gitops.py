@@ -96,3 +96,13 @@ def is_ancestor(project_root: Path, commit: str, branch: str) -> bool:
 
 def is_dirty(project_root: Path) -> bool:
     return bool(git(project_root, "status", "--porcelain", "--", ".", check=False))
+
+
+def show_file(project_root: Path, rel_path: str, rev: str = "HEAD") -> bytes | None:
+    """A file's content at a revision (path relative to the project folder), or None."""
+    try:
+        result = subprocess.run(["git", "-C", str(project_root), "show", f"{rev}:./{rel_path}"],
+                                capture_output=True, stdin=subprocess.DEVNULL)
+    except FileNotFoundError:
+        return None
+    return result.stdout if result.returncode == 0 else None

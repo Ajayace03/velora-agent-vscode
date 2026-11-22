@@ -110,11 +110,21 @@ class RpcTests(unittest.TestCase):
             self.assertFalse((project / "structured_project").exists())   # planning writes nothing
             self.assertFalse(plan["git"]["isRepo"])
             mapping = dict(plan["fileMapping"], **{"data.csv": "data/input/data.csv"})   # user edit
+            bad_verify = self.session.request("apply", {"planId": plan["planId"], "workDir": work,
+                                                        "verify": {"pyright": True}})
+            self.assertEqual(bad_verify["error"]["code"], -32602)
             applied = self.session.request("apply", {"planId": plan["planId"], "workDir": work,
-                                                     "fileMapping": mapping, "mode": "copy"})["result"]
+                                                     "fileMapping": mapping, "mode": "copy",
+                                                     "verify": {"typeChecker": "off"}})["result"]
             self.assertTrue((Path(applied["outputPath"]) / "data/input/data.csv").exists())
+            self.assertTrue(applied["verification"]["passed"])
+            self.assertIn("imports", [c["name"] for c in applied["verification"]["checks"]])
+            checked = self.session.request("verify", {"workDir": work})["result"]
+            self.assertEqual(checked["runId"], applied["runId"])
+            self.assertTrue(checked["passed"])
             runs = self.session.request("history", {"workDir": work})["result"]["runs"]
             self.assertEqual([r["status"] for r in runs], ["applied"])
+            self.assertTrue(runs[0]["verification"]["passed"])
             undone = self.session.request("undo", {"workDir": work})["result"]
             self.assertEqual(undone["runId"], applied["runId"])
             self.assertFalse((project / "structured_project").exists())

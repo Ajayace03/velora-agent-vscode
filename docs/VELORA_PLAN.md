@@ -263,7 +263,9 @@ class PlanResponse(BaseModel):
 
 ### Call 2 — `repair` (only if verification still fails after local fixes)
 
-Input: only failing items (`g7: module 'cfg' unresolved from src/app/main.py`) plus the current folder list. Output: the changed `FolderAssignment`s. ~500 in / ~200 out. **Thinking:** medium. Max 1 round.
+Input: only the imports local repair could not decide, each with up to five local candidates (`1 | src/app/main.py:3 | from config import load | candidates: app.a.config, app.b.config`). Output: one choice per item, which must be one of its candidates (anything else is ignored). ~100–400 in / ~100 out. **Thinking:** low. Max 1 round.
+
+> **As built (M4):** the repair call picks import targets instead of re-assigning folders. Files have already moved when verification runs, so changing folders would mean a second restructure; choosing between known modules is cheaper, can't invent paths, and is applied with the same LibCST rewriter as the move.
 
 ### Call 3 — `docs_prose` (required unless the user supplies prose or the host agent writes it)
 

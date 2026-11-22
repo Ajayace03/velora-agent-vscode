@@ -26,6 +26,8 @@ from velora import gitops
 from velora.restructure import (
     OUTPUT_MARKER, apply_phase2, plan_phase2, prepare_output_folder, validate_file_mapping,
 )
+from velora.verification import baseline as verify_baseline, print_report, verify_result
+from velora.verify import CheckRun, VerifyOptions, find_project_python
 
 MODES = ("copy", "git")
 PLANS_DIR = "plans"
@@ -36,6 +38,7 @@ EXIT_CODE_GENERAL_ERROR = 1
 EXIT_CODE_PHASE_1_FAILED = 2
 EXIT_CODE_PHASE_2_FAILED = 3
 EXIT_CODE_PHASE_3_FAILED = 4
+EXIT_CODE_VERIFY_FAILED = 5   # `velora verify`: the result has new problems
 
 Emit = Callable[[dict], None]
 
@@ -197,12 +200,30 @@ def _update_run(work_dir: Path, run: dict) -> None:
     _save_runs(work_dir, runs)
 
 
+def _save_originals(project_root: Path, originals: Path, mode: str, old_paths: list[str]) -> None:
+    """Keeps the original of each repaired file (for diffs) if it is not saved yet."""
+    for old in old_paths:
+        saved = originals / old
+        if saved.exists():
+            continue
+        if mode == "git":
+            content = gitops.show_file(project_root, old)
+        else:
+            content = (project_root / old).read_bytes() if (project_root / old).exists() else None
+        if content is not None:
+            saved.parent.mkdir(parents=True, exist_ok=True)
+            saved.write_bytes(content)
+
+
 def apply_plan(work_dir: Path, plan_id: str, emit: Emit, file_mapping: dict | None = None,
-               mode: str = "copy", run_entry_points: bool | None = None) -> dict:
+               mode: str = "copy", run_entry_points: bool | None = None,
+               verify: VerifyOptions | dict | None = None) -> dict:
     """Applies a saved plan, optionally with the user's edited file mapping.
 
     copy: writes a fresh <project>/structured_project; the project is untouched.
     git:  creates branch velora/restructure-<time>, restructures in place, commits.
+    Both are verified against the original project (and imports repaired) before the
+    run finishes; in git mode, before the commit.
     Any failure rolls back (output folder removed / branch deleted)."""
     if mode not in MODES:
         raise ValueError(f"mode must be one of: {', '.join(MODES)}")
@@ -216,6 +237,7 @@ def apply_plan(work_dir: Path, plan_id: str, emit: Emit, file_mapping: dict | No
     info = record["info"]
     if run_entry_points is None:
         run_entry_points = options.run_entry_points
+    verify_options = verify if isinstance(verify, VerifyOptions) else VerifyOptions.from_dict(verify)
 
     if file_mapping is not None:  # the user edited the plan: check it again
         clean, notes = validate_file_mapping(file_mapping, list(record["plan"]["file_mapping"]), target_root)
@@ -236,8 +258,31 @@ def apply_plan(work_dir: Path, plan_id: str, emit: Emit, file_mapping: dict | No
            "projectRoot": str(project_root), "outputPath": str(target_root), "status": "applying"}
     applied: dict = {}
     issues: list[str] = []
+    verification: dict = {}
+
+    if mode == "git":
+        state = gitops.git_state(project_root)
+        if not state.clean:
+            raise PipelineError(2, EXIT_CODE_PHASE_2_FAILED, f"Git-branch mode is not available: {state.reason}")
+
+    # Baseline: the same checks on the original, so only problems Velora introduces count.
+    python, python_source = find_project_python(project_root, verify_options.python)
+    scratch = run_dir / "verify"
+    before_runs: list[CheckRun] | None = None
+    _progress(emit, 4, "Running", "Checking the original project (baseline)...")
+    try:
+        before_runs = verify_baseline(project_root, verify_options, scratch, [work_dir, output_root], python)
+        run_dir.mkdir(parents=True, exist_ok=True)
+        (run_dir / "baseline.json").write_text(json.dumps({
+            "options": verify_options.as_dict(), "python": python, "pythonSource": python_source,
+            "checks": [r.as_dict() for r in before_runs]}, indent=1), encoding="utf-8")
+    except Exception as e:  # verification must never stop a run
+        traceback.print_exc()
+        print(f"⚠️ Could not check the original project, so the result will not be verified: {e}")
 
     def restructure_step() -> bool:
+        run_dir.mkdir(parents=True, exist_ok=True)
+        (run_dir / "mapping.json").write_text(json.dumps(plan["file_mapping"], indent=1), encoding="utf-8")
         applied.update(apply_phase2(project_root, work_dir, output_root, plan, info["persona"],
                                     in_place=(mode == "git"), originals_dir=originals))
         return True
@@ -246,6 +291,37 @@ def apply_plan(work_dir: Path, plan_id: str, emit: Emit, file_mapping: dict | No
         return execute_phase3(work_dir, target_root, run_entry_points=run_entry_points,
                               issues_out=issues, offline=options.offline)
 
+    def verify_step() -> None:
+        if before_runs is None:
+            verification.update({"passed": None, "error": "the original project could not be checked"})
+            return
+        _progress(emit, 4, "Running", "Verifying the result against the original...")
+        ignored = [work_dir] + ([output_root] if mode == "git" else [])
+        try:
+            report, repairs, _ = verify_result(
+                target_root, before_runs, plan["file_mapping"], verify_options, scratch, ignored,
+                info.get("internal_names", []), python, options.offline)
+        except Exception as e:  # verification must never stop a run
+            traceback.print_exc()
+            verification.update({"passed": None, "error": f"verification failed to run: {e}"})
+            _progress(emit, 4, "Error", f"Verification could not run: {e}")
+            return
+        report["python"] = {"path": python, "source": python_source}
+        verification.update(report)
+        if repairs:
+            reverse = {new: old for old, new in plan["file_mapping"].items()}
+            repaired_old = sorted({reverse.get(r["path"], r["path"]) for r in repairs})
+            _save_originals(project_root, originals, mode, repaired_old)
+            for change in applied.get("changes", []):
+                if change["from"] in repaired_old:
+                    change.update({"rewritten": True, "repaired": True,
+                                   "original": str(originals / change["from"])})
+        print_report(report)
+        (run_dir / "verification.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
+        status = "Success" if report["passed"] else "Warning"
+        _progress(emit, 4, status, "Verification passed: no new problems." if report["passed"] else
+                  f"Verification found {report['newErrors']} new problem(s).")
+
     if mode == "copy":
         if not prepare_output_folder(output_root, project_root):
             raise PipelineError(2, EXIT_CODE_PHASE_2_FAILED,
@@ -253,30 +329,38 @@ def apply_plan(work_dir: Path, plan_id: str, emit: Emit, file_mapping: dict | No
         _update_run(work_dir, run)
         try:
             _run_phase(emit, 2, "Restructuring", EXIT_CODE_PHASE_2_FAILED, restructure_step)
-            _run_phase(emit, 3, "Documentation & Verification", EXIT_CODE_PHASE_3_FAILED, docs_step)
+            _run_phase(emit, 3, "Documentation", EXIT_CODE_PHASE_3_FAILED, docs_step)
+            verify_step()
         except BaseException:
             shutil.rmtree(output_root, ignore_errors=True)  # never leave a half-written output
             run["status"] = "failed"
             _update_run(work_dir, run)
             raise
     else:
-        state = gitops.git_state(project_root)
-        if not state.clean:
-            raise PipelineError(2, EXIT_CODE_PHASE_2_FAILED, f"Git-branch mode is not available: {state.reason}")
         branch = f"velora/restructure-{run_id[1:16]}"
         run.update({"branch": branch, "originalBranch": state.branch})
         gitops.create_branch(project_root, branch)
         _update_run(work_dir, run)  # recorded first, so an interrupted run can be undone
         try:
             _run_phase(emit, 2, "Restructuring", EXIT_CODE_PHASE_2_FAILED, restructure_step)
-            _run_phase(emit, 3, "Documentation & Verification", EXIT_CODE_PHASE_3_FAILED, docs_step)
+            _run_phase(emit, 3, "Documentation", EXIT_CODE_PHASE_3_FAILED, docs_step)
+            verify_step()
             moved = sum(1 for c in applied.get("changes", []) if c["from"] != c["to"])
             rewrites = applied.get("rewrites", {})
+            if verification.get("passed"):
+                checked = "Verification: no new problems."
+            elif verification.get("passed") is False:
+                checked = f"Verification: {verification.get('newErrors', 0)} new problem(s), see the run report."
+            else:
+                checked = "Verification did not run."
+            if verification.get("repairs"):
+                checked += f" Repaired {len(verification['repairs'])} import(s)."
             run["commit"] = gitops.commit_all(project_root, (
                 f"Restructure project with Velora ({info['persona']} layout)\n\n"
                 f"{moved} file(s) moved. Rewrote {rewrites.get('pythonFiles', 0)} Python file(s), "
                 f"{rewrites.get('notebooks', 0)} notebook(s), {rewrites.get('configFiles', 0)} config file(s) "
-                f"and {rewrites.get('dataPaths', 0)} data-file path(s); generated docs and missing files.\n\n"
+                f"and {rewrites.get('dataPaths', 0)} data-file path(s); generated docs and missing files.\n"
+                f"{checked}\n\n"
                 f"Velora plan {plan_id}, run {run_id}."))
         except BaseException:
             _rollback_git(project_root, run)
@@ -289,6 +373,7 @@ def apply_plan(work_dir: Path, plan_id: str, emit: Emit, file_mapping: dict | No
     usage = _add_usage(record.get("usage", {}), llm.usage.as_dict())
     skipped = record.get("skipped", []) + list(llm.skipped)
     run["status"] = "applied"
+    run["verification"] = _verification_summary(verification)
     _update_run(work_dir, run)
 
     print("-" * 50)
@@ -310,7 +395,60 @@ def apply_plan(work_dir: Path, plan_id: str, emit: Emit, file_mapping: dict | No
         "changes": applied.get("changes", []), "requirements": applied.get("requirements"),
         "budget": {"limit": record.get("limit"), "estimated": record.get("estimate", {}).get("total", 0),
                    "used": usage.get("totalTokens", 0), "skipped": skipped},
+        "verification": verification,
     }
+
+
+def _verification_summary(report: dict) -> dict:
+    return {"passed": report.get("passed"), "newErrors": report.get("newErrors", 0),
+            "newWarnings": report.get("newWarnings", 0), "repairs": len(report.get("repairs", []))}
+
+
+def verify_run(work_dir: Path, run_id: str | None = None, options: VerifyOptions | dict | None = None) -> dict:
+    """Checks an applied run's result again against the baseline saved when it was
+    applied (read-only: no repairs). For `velora verify` and the RPC `verify` method."""
+    work_dir = Path(work_dir)
+    runs = [r for r in list_runs(work_dir) if r.get("status") == "applied"
+            and (run_id is None or r["runId"] == run_id)]
+    if not runs:
+        raise ValueError(f"no applied run to verify{f' with id {run_id}' if run_id else ''}")
+    run = runs[-1]
+    run_dir = work_dir / "runs" / run["runId"]
+    saved_path = run_dir / "baseline.json"
+    if not saved_path.exists():
+        raise ValueError(f"run {run['runId']} has no saved baseline (it was applied by an older Velora)")
+    saved = json.loads(saved_path.read_text(encoding="utf-8"))
+    record = load_plan(work_dir, run["planId"])
+    target_root = Path(run["outputPath"])
+    if run["mode"] == "git":
+        current = gitops.current_branch(target_root)
+        if current != run["branch"]:
+            raise ValueError(f"switch to branch '{run['branch']}' first (the project is on '{current}')")
+    elif not target_root.exists():
+        raise ValueError(f"{target_root} no longer exists")
+    if isinstance(options, VerifyOptions):
+        verify_options = options
+    else:
+        verify_options = VerifyOptions.from_dict(options if options is not None else saved.get("options"))
+    python = verify_options.python or saved.get("python") or \
+        find_project_python(Path(run["projectRoot"]))[0]
+    mapping = _applied_mapping(run_dir, record)
+    ignored = [work_dir] + ([Path(record["outputRoot"])] if run["mode"] == "git" else [])
+    report, _, _ = verify_result(target_root, [CheckRun.from_dict(c) for c in saved["checks"]], mapping,
+                                 verify_options, run_dir / "verify", ignored,
+                                 record["info"].get("internal_names", []), python, True, allow_repair=False)
+    print_report(report)
+    (run_dir / "verification.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
+    run["verification"] = _verification_summary(report)
+    _update_run(work_dir, run)
+    return {"runId": run["runId"], **report}
+
+
+def _applied_mapping(run_dir: Path, record: dict) -> dict:
+    path = run_dir / "mapping.json"
+    if path.exists():
+        return json.loads(path.read_text(encoding="utf-8"))
+    return record["plan"]["file_mapping"]
 
 
 def _rollback_git(project_root: Path, run: dict) -> None:
@@ -361,11 +499,12 @@ def undo_run(work_dir: Path, run_id: str | None = None) -> dict:
     return {"runId": run["runId"], "mode": run["mode"], "detail": detail}
 
 
-def run_pipeline(options: RunOptions, emit: Emit, mode: str = "copy") -> dict:
+def run_pipeline(options: RunOptions, emit: Emit, mode: str = "copy",
+                 verify: VerifyOptions | dict | None = None) -> dict:
     """Plan and apply in one go (CLI `velora run`, RPC `run`)."""
     plan = create_plan(options, emit)
     _, work_dir, _ = _locations(options)
-    return apply_plan(work_dir, plan["planId"], emit, mode=mode)
+    return apply_plan(work_dir, plan["planId"], emit, mode=mode, verify=verify)
 
 
 def work_dir_for(project_path: str | None, work_dir: str | None) -> Path:

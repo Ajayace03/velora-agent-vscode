@@ -8,6 +8,12 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from velora.providers.base import ModelResult, Usage  # noqa: E402
+from velora.verify import tools as _verify_tools  # noqa: E402
+
+# pyright (when installed) adds ~1.5 s per checked tree. In-process tests leave it out,
+# so they run the same everywhere; test_verify exercises the real command.
+REAL_PYRIGHT_COMMAND = _verify_tools.pyright_command
+_verify_tools.pyright_command = lambda: None
 
 
 class FakeProvider:

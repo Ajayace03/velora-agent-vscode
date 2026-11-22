@@ -13,12 +13,15 @@ velora estimate --project-path path/to/project --persona Developer      # expect
 velora plan --project-path path/to/project --persona Developer --offline # plan only (prints planId)
 velora apply --project-path path/to/project --plan-id <planId> --mode git # apply on a new branch
 velora undo --project-path path/to/project                              # undo the last run
+velora verify --project-path path/to/project --run-tests                # check the last run again (0 = no new problems)
 velora history --project-path path/to/project
 velora rpc                           # JSON-RPC over stdio (used by the extension)
 velora version
 ```
 
 The restructured project is written to `<project>/structured_project`; the original files are not changed.
+
+Every apply is verified against the original project: only problems the restructure introduced count, and broken imports are repaired automatically. `--import-smoke` and `--run-tests` add checks that run the project's code (on a scratch copy, with the project's `.venv`/`venv`/`env` Python or `--project-python`); `--type-checker off` skips pyright/basedpyright.
 
 ## Development
 
@@ -43,6 +46,9 @@ uv pip compile pyproject.toml --universal --python-version 3.11 --generate-hashe
 | `pipeline.py` | The workflow: create_plan, apply_plan (copy or git branch), undo_run, run history |
 | `rewrite.py` | Rewrites imports, data-file paths, notebooks and config files after the move |
 | `gitops.py` | Git helpers for git-branch mode, limited to the project folder |
+| `verify/` | Checks run on the original (baseline) and the result: built-in syntax/imports/names, ruff, pyright, opt-in import smoke test and pytest; only new findings count |
+| `repair.py` | Fixes imports the restructure broke: local lookups first, then one AI call choosing between candidates |
+| `verification.py` | Baseline, verify, repair and report, used by `apply_plan` and `velora verify` |
 | `discovery.py` / `restructure.py` / `documentation.py` | Phases 1–3 |
 | `scan.py` | Finds files (respecting `.gitignore`) and classifies each by kind |
 | `analysis.py` | Per-module facts, import graph, cycles, unresolved imports, frameworks — all local |

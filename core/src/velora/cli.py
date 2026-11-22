@@ -4,6 +4,7 @@
     velora plan      plan only; prints the plan (nothing is changed)
     velora apply     apply a saved plan (--plan-id), in copy or git mode
     velora undo      undo the last run (or --run-id)
+    velora verify    check the last run's result again (exit code 0 = no new problems)
     velora history   list runs
     velora estimate  expected AI tokens (no AI calls)
 """
@@ -35,8 +36,9 @@ def _options(args: argparse.Namespace):
         max_tokens=DEFAULT_MAX_TOKENS if args.max_tokens is None else args.max_tokens)
 
 
-def _guarded(action) -> int:
-    """Runs an action that returns a result dict; prints it as the final JSON line."""
+def _guarded(action, passed_key: str | None = None) -> int:
+    """Runs an action that returns a result dict; prints it as the final JSON line.
+    With `passed_key`, a false value there exits with EXIT_CODE_VERIFY_FAILED."""
     from velora.gitops import GitError
     from velora.pipeline import EXIT_CODE_GENERAL_ERROR, PipelineError
     try:
@@ -51,6 +53,9 @@ def _guarded(action) -> int:
         traceback.print_exc()
         return EXIT_CODE_GENERAL_ERROR
     _emit({"type": "result", **result})
+    if passed_key and result.get(passed_key) is False:
+        from velora.pipeline import EXIT_CODE_VERIFY_FAILED
+        return EXIT_CODE_VERIFY_FAILED
     return 0
 
 
@@ -72,6 +77,24 @@ def _add_plan_args(parser: argparse.ArgumentParser) -> None:
                              "This executes the project's code.")
 
 
+def _add_verify_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--import-smoke", action="store_true",
+                        help="Also import every module (on a scratch copy). This executes the project's code.")
+    parser.add_argument("--run-tests", action="store_true",
+                        help="Also run pytest (on a scratch copy). This executes the project's tests.")
+    parser.add_argument("--type-checker", choices=("auto", "off"), default="auto",
+                        help="auto: use pyright/basedpyright when installed (default); off: skip it.")
+    parser.add_argument("--no-lint", action="store_true", help="Skip the ruff check.")
+    parser.add_argument("--project-python", default=None,
+                        help="The project's Python for --import-smoke/--run-tests (default: .venv/venv/env).")
+
+
+def _verify_options(args: argparse.Namespace):
+    from velora.verify import VerifyOptions
+    return VerifyOptions(import_smoke=args.import_smoke, run_tests=args.run_tests, type_checker=args.type_checker,
+                         lint=not args.no_lint, python=args.project_python)
+
+
 def _add_work_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--project-path", type=str, help="Path to the project.")
     parser.add_argument("--work-dir", type=str, help="Velora's work folder (default: derived from the project path).")
@@ -90,6 +113,7 @@ def main(argv: list[str] | None = None) -> None:
     run.add_argument("--mode", choices=("copy", "git"), default="copy",
                      help="copy: write <project>/structured_project (default).\n"
                           "git: restructure in place on a new branch and commit.")
+    _add_verify_args(run)
 
     plan = commands.add_parser("plan", help="Plan only (nothing is changed).", formatter_class=argparse.RawTextHelpFormatter)
     _add_plan_args(plan)
@@ -100,6 +124,13 @@ def main(argv: list[str] | None = None) -> None:
     apply.add_argument("--mode", choices=("copy", "git"), default="copy")
     apply.add_argument("--mapping-file", help="JSON file with an edited {old path: new path} mapping.")
     apply.add_argument("--run-entry-points", action="store_true", default=None)
+    _add_verify_args(apply)
+
+    verify = commands.add_parser("verify", help="Check the last run's result again (or --run-id).",
+                                 formatter_class=argparse.RawTextHelpFormatter)
+    _add_work_args(verify)
+    verify.add_argument("--run-id")
+    _add_verify_args(verify)
 
     undo = commands.add_parser("undo", help="Undo the last run (or --run-id).")
     _add_work_args(undo)
@@ -136,7 +167,8 @@ def main(argv: list[str] | None = None) -> None:
         print(json.dumps(estimate_run(project_root, args.persona, pipeline.split_list(args.pain_points),
                                       pipeline.split_list(args.use_cases), [work_dir, output_root])))
     elif args.command == "run":
-        sys.exit(_guarded(lambda: pipeline.run_pipeline(_options(args), _emit, mode=args.mode)))
+        sys.exit(_guarded(lambda: pipeline.run_pipeline(_options(args), _emit, mode=args.mode,
+                                                        verify=_verify_options(args))))
     elif args.command == "plan":
         sys.exit(_guarded(lambda: pipeline.create_plan(_options(args), _emit)))
     elif args.command == "apply":
@@ -148,8 +180,13 @@ def main(argv: list[str] | None = None) -> None:
                 with open(args.mapping_file, encoding="utf-8") as f:
                     mapping = json.load(f)
             return pipeline.apply_plan(pipeline.work_dir_for(args.project_path, args.work_dir), args.plan_id, _emit,
-                                       file_mapping=mapping, mode=args.mode, run_entry_points=args.run_entry_points)
+                                       file_mapping=mapping, mode=args.mode, run_entry_points=args.run_entry_points,
+                                       verify=_verify_options(args))
         sys.exit(_guarded(do_apply))
+    elif args.command == "verify":
+        code = _guarded(lambda: pipeline.verify_run(pipeline.work_dir_for(args.project_path, args.work_dir),
+                                                    args.run_id, _verify_options(args)), passed_key="passed")
+        sys.exit(code)
     elif args.command == "undo":
         sys.exit(_guarded(lambda: pipeline.undo_run(pipeline.work_dir_for(args.project_path, args.work_dir),
                                                     args.run_id)))

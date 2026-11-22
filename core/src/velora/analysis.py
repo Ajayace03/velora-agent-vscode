@@ -67,6 +67,8 @@ class ProjectAnalysis:
     third_party: set[str]                    # top-level names of external imports
     frameworks: list[str]
     cycles: list[list[str]]
+    unresolved_refs: dict[str, list[ImportRef]] = field(default_factory=dict)  # same, with lines
+    index: "ModuleIndex | None" = None
 
     def importers(self, path: str) -> set[str]:
         return set(self.graph.predecessors(path)) if path in self.graph else set()
@@ -262,6 +264,7 @@ def analyze_project(root: Path, extra_ignored: Iterable[Path] = (), inventory: I
     graph = nx.DiGraph()
     graph.add_nodes_from(python_paths)
     unresolved: dict[str, list[str]] = {}
+    unresolved_refs: dict[str, list[ImportRef]] = {}
     third_party: set[str] = set()
     for path, facts in modules.items():
         for ref in facts.imports:
@@ -274,10 +277,12 @@ def analyze_project(root: Path, extra_ignored: Iterable[Path] = (), inventory: I
                 if looks_internal:
                     written = "." * ref.level + ref.module
                     unresolved.setdefault(path, []).append(written or ".")
+                    unresolved_refs.setdefault(path, []).append(ref)
                 elif top and top not in _STDLIB:
                     third_party.add(top)
 
     cycles = [sorted(c) for c in nx.strongly_connected_components(graph) if len(c) > 1]
     return ProjectAnalysis(root=root, inventory=inventory, modules=modules, graph=graph,
                            unresolved=unresolved, third_party=third_party,
-                           frameworks=detect_frameworks(inventory, third_party), cycles=sorted(cycles))
+                           frameworks=detect_frameworks(inventory, third_party), cycles=sorted(cycles),
+                           unresolved_refs=unresolved_refs, index=index)

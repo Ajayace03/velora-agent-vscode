@@ -65,6 +65,14 @@ class WorkflowCase(unittest.TestCase):
 
 
 class CorpusApplyUndoTests(WorkflowCase):
+    def assert_verified(self, result):
+        """M4 exit criterion: no new unresolved imports (and no other new errors)."""
+        verification = result["verification"]
+        statuses = {c["name"]: c["status"] for c in verification["checks"]}
+        self.assertEqual(statuses["imports"], "passed", verification["newProblems"])
+        self.assertEqual(statuses["syntax"], "passed")
+        self.assertTrue(verification["passed"], verification["newProblems"])
+
     def test_every_project_in_both_modes(self):
         for name, persona in PERSONAS.items():
             with self.subTest(project=name):
@@ -75,6 +83,7 @@ class CorpusApplyUndoTests(WorkflowCase):
                 plan, work = self.plan(root, persona)
                 self.assertIn(plan["git"]["clean"], (True,))
                 result = apply_plan(work, plan["planId"], quiet, mode="copy")
+                self.assert_verified(result)
                 self.assertEqual(snapshot(root) | {}, {**original, **{k: v for k, v in snapshot(root).items()
                                                                      if k.startswith("structured_project/")}})
                 self.assertEqual(result["health"]["metrics"]["unresolvedImports"]["after"], 0)
@@ -84,6 +93,7 @@ class CorpusApplyUndoTests(WorkflowCase):
                 # git mode: branch with one commit, original branch untouched, undo restores everything.
                 plan, work = self.plan(root, persona)
                 result = apply_plan(work, plan["planId"], quiet, mode="git")
+                self.assert_verified(result)
                 self.assertEqual(gitops.current_branch(root), result["branch"])
                 self.assertEqual(git(root, "rev-list", "--count", "main..HEAD"), "1")
                 self.assertFalse(gitops.is_dirty(root))
