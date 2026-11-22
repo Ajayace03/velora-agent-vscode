@@ -3,7 +3,7 @@
   "displayName": "Velora-Agent",
   "publisherDisplayName": "Cryptarchs",
   "description": "An AI agent to automatically refactor and document Python projects.",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "publisher": "cryptarchs",
   "icon": "images/icon.png",
   "repository": {
@@ -32,15 +32,25 @@
     "Programming Languages",
     "Machine Learning"
   ],
-  "activationEvents": [
-    "onCommand:ai-project-refactorer.start"
-  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Velora reads, copies and can run the project's Python code."
+    },
+    "virtualWorkspaces": false
+  },
   "main": "./out/extension.js",
   "contributes": {
     "commands": [
       {
         "command": "ai-project-refactorer.start",
-        "title": "AI Agent: Start New Project Refactoring"
+        "title": "Start Project Refactoring",
+        "category": "Velora"
+      },
+      {
+        "command": "ai-project-refactorer.setApiKey",
+        "title": "Set Google API Key",
+        "category": "Velora"
       }
     ],
     "configuration": {
@@ -49,12 +59,23 @@
         "ai-project-refactorer.googleApiKey": {
           "type": "string",
           "default": "",
-          "description": "Your Google API Key for the Generative AI service."
+          "description": "Deprecated: use the \"Velora: Set Google API Key\" command.",
+          "markdownDeprecationMessage": "The key is now kept in VS Code's secure storage. Run **Velora: Set Google API Key**; a key entered here is moved there automatically on the next run."
         },
         "ai-project-refactorer.pythonPath": {
           "type": "string",
-          "default": "python",
-          "description": "The absolute path to the Python executable (e.g., C:\\Python39\\python.exe or /usr/bin/python3)."
+          "default": "",
+          "description": "Path to a Python 3.11+ executable used to create the agent's environment (e.g. C:\\Python312\\python.exe or /usr/bin/python3). Leave empty to detect it automatically."
+        },
+        "ai-project-refactorer.model": {
+          "type": "string",
+          "default": "gemini-2.5-flash",
+          "description": "The Google Gemini model the agent uses."
+        },
+        "ai-project-refactorer.runEntryPoints": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "After restructuring, run each of the project's entry points (files with `if __name__ == \"__main__\"`) for up to 10 seconds as a smoke test. **This executes your project's code**, so leave it off unless that is safe."
         }
       }
     }

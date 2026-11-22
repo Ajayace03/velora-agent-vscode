@@ -1,27 +1,30 @@
-# This file tells the packager which files NOT to include in the extension.
+# Files left out of the packaged extension (.vsix).
 
-# Ignore the Python virtual environment (THIS IS THE FIX FOR THE LARGE FILE SIZE)
-agent/.venv/
+# Python virtual environments, caches and agent tests
+agent/.venv/**
+**/__pycache__/**
+**/*.pyc
+agent/tests/**
 
-# Ignore development dependencies
-node_modules/
-
-# Ignore the compiled output folder (vsce includes it by default, but this is good practice)
-# out/
-
-# Ignore TypeScript source code, we only need the compiled JavaScript
-src/
-
-# Ignore TypeScript and ESLint configuration files
+# Development dependencies and sources (only the compiled out/ is needed)
+node_modules/**
+src/**
+out/test/**
+**/*.map
 tsconfig.json
 eslint.config.mjs
-.eslintrc.json
+.vscode/**
+.vscode-test/**
+.vscode-test.mjs
+vsc-extension-quickstart.md
+.gitignore
 
-# Ignore the packaged file itself
+# The README banner is loaded from the repository, not from the package
+images/banner_velora.png
+
+# Project planning documents
+docs/**
+
+# Packaged files and git
 *.vsix
-
-# Ignore Git folder
-.git/
-
-# Ignore testing folders and files
-.vscode-test/
+.git/**

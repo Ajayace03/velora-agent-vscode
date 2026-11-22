@@ -1,6 +1,8 @@
 # Dependencies
 node_modules/
 agent/.venv/
+__pycache__/
+*.pyc
 
 # Build output
 out/
