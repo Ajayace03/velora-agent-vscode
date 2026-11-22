@@ -1,0 +1,146 @@
+{
+  "name": "velora",
+  "displayName": "Velora-Agent",
+  "publisherDisplayName": "Cryptarchs",
+  "description": "An AI agent to automatically restructure and document Python projects.",
+  "version": "2.0.0",
+  "publisher": "cryptarchs",
+  "icon": "images/icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Ajayace03/velora-agent-vscode",
+    "directory": "extension"
+  },
+  "homepage": "https://github.com/Ajayace03/velora-agent-vscode",
+  "bugs": {
+    "url": "https://github.com/Ajayace03/velora-agent-vscode/issues"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "keywords": [
+    "ai",
+    "refactor",
+    "python",
+    "documentation",
+    "google gemini",
+    "restructure",
+    "organize",
+    "agent"
+  ],
+  "categories": [
+    "Other",
+    "Programming Languages",
+    "Machine Learning"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Velora reads, copies and can run the project's Python code."
+    },
+    "virtualWorkspaces": false
+  },
+  "activationEvents": [
+    "onCommand:ai-project-refactorer.start",
+    "onCommand:ai-project-refactorer.setApiKey"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "velora.start",
+        "title": "Start Project Refactoring",
+        "category": "Velora"
+      },
+      {
+        "command": "velora.setApiKey",
+        "title": "Set Google API Key",
+        "category": "Velora"
+      }
+    ],
+    "configuration": {
+      "title": "Velora",
+      "properties": {
+        "velora.model": {
+          "type": "string",
+          "default": "gemini-4-hydrogen",
+          "enum": [
+            "gemini-4-hydrogen",
+            "gemini-3.5-flash-lite",
+            "gemini-3.8-flash",
+            "gemini-4-argon",
+            "gemini-4-carbon"
+          ],
+          "enumDescriptions": [
+            "Recommended. Built for everyday coding and agent work. Free tier available.",
+            "Cheapest and fastest. Free tier available.",
+            "Strong Flash model. Free until 31 December 2026, paid after that.",
+            "Paid. Efficient frontier model for complex coding tasks.",
+            "Paid. Strongest reasoning; usually more than Velora needs."
+          ],
+          "markdownDescription": "The Google Gemini model Velora uses. To use a model that is not listed, set `#velora.customModel#`."
+        },
+        "velora.customModel": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "A Gemini model ID to use instead of `#velora.model#` (for example a newly released model). Leave empty to use `#velora.model#`."
+        },
+        "velora.pythonPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to a Python 3.11+ executable used to create Velora's environment (e.g. C:\\Python312\\python.exe or /usr/bin/python3). Leave empty to detect it automatically."
+        },
+        "velora.runEntryPoints": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "After restructuring, run each of the project's entry points (files with `if __name__ == \"__main__\"`) for up to 10 seconds as a smoke test. **This executes your project's code**, so leave it off unless that is safe."
+        },
+        "ai-project-refactorer.googleApiKey": {
+          "type": "string",
+          "default": "",
+          "description": "Deprecated: use the \"Velora: Set Google API Key\" command.",
+          "markdownDeprecationMessage": "The key is now kept in VS Code's secure storage. Run **Velora: Set Google API Key**; a key entered here is moved there automatically on the next run."
+        },
+        "ai-project-refactorer.pythonPath": {
+          "type": "string",
+          "default": "",
+          "description": "Deprecated: renamed to velora.pythonPath.",
+          "markdownDeprecationMessage": "Renamed to `#velora.pythonPath#`. Velora moves your value there automatically."
+        },
+        "ai-project-refactorer.model": {
+          "type": "string",
+          "default": "",
+          "description": "Deprecated: renamed to velora.model.",
+          "markdownDeprecationMessage": "Renamed to `#velora.model#`. Velora moves your value there automatically."
+        },
+        "ai-project-refactorer.runEntryPoints": {
+          "type": "boolean",
+          "default": false,
+          "description": "Deprecated: renamed to velora.runEntryPoints.",
+          "markdownDeprecationMessage": "Renamed to `#velora.runEntryPoints#`. Velora moves your value there automatically."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "bundle-core": "node scripts/bundle-core.mjs",
+    "compile": "tsc -p ./ && npm run bundle-core",
+    "watch": "npm run bundle-core && tsc -watch -p ./",
+    "vscode:prepublish": "npm run compile",
+    "pretest": "npm run compile && npm run lint",
+    "lint": "eslint src",
+    "test": "vscode-test",
+    "package": "npx --yes @vscode/vsce@3 package --no-dependencies --baseImagesUrl https://github.com/Ajayace03/velora-agent-vscode/raw/HEAD/extension/ --baseContentUrl https://github.com/Ajayace03/velora-agent-vscode/blob/HEAD/extension/"
+  },
+  "devDependencies": {
+    "@types/mocha": "^10.0.10",
+    "@types/node": "22.x",
+    "@types/vscode": "1.85.0",
+    "@typescript-eslint/eslint-plugin": "^8.39.0",
+    "@typescript-eslint/parser": "^8.39.0",
+    "@vscode/test-cli": "^0.0.11",
+    "@vscode/test-electron": "^2.5.2",
+    "eslint": "^9.32.0",
+    "typescript": "^5.9.2"
+  }
+}

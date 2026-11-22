@@ -13,32 +13,27 @@ import subprocess
 import sys
 from pathlib import Path
 
-import jsonschema
 import libcst as cst
 from libcst.helpers import get_full_name_for_node
+from pydantic import BaseModel, Field
 
-from common import (
-    AGENT_VERSION, IGNORED_DIRS, PHASE1_METADATA_FILE, add_location_args, generate_json,
-    get_client, iter_project_files, module_name_for, resolve_locations,
+from velora import llm
+from velora.common import (
+    AGENT_VERSION, IGNORED_DIRS, PHASE1_METADATA_FILE, add_location_args,
+    iter_project_files, module_name_for, resolve_locations,
 )
 
-# Schema for AI output: a direct source -> destination mapping
-STRUCTURE_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "file_mapping": {
-            "type": "object",
-            "patternProperties": {"^.*$": {"type": "string"}},
-            "description": "A dictionary mapping original file paths to new file paths."
-        },
-        "placement_reasons": {
-            "type": "object",
-            "patternProperties": {"^.*$": {"type": "string"}},
-            "description": "A dictionary mapping new file paths to the reason for their placement."
-        }
-    },
-    "required": ["file_mapping", "placement_reasons"]
-}
+
+# Schema for the AI's answer. A list of moves rather than a path-keyed object:
+# Gemini's structured output handles lists of objects reliably, arbitrary keys less so.
+class FileMove(BaseModel):
+    source: str = Field(description="Original file path, exactly as listed.")
+    destination: str = Field(description="New path inside the restructured project.")
+    reason: str = Field(default="", max_length=200, description="One short reason for the placement.")
+
+
+class StructurePlan(BaseModel):
+    moves: list[FileMove]
 
 # -----------------------------------------------------------------------------
 # 1. Enhanced File Discovery
@@ -311,18 +306,16 @@ You are an expert AI software architect tasked with refactoring a messy project.
 ```
 
 **Your Task:**
-Create a JSON object that maps every single original file path to a new, structured destination path.
-
-**Output Format Rules:**
-1.  The output must be a single JSON object compliant with the provided JSON schema.
-2.  The JSON object must have a key "file_mapping" which is a dictionary mapping `source_path` -> `destination_path`.
-3.  The JSON object must also have a key "placement_reasons" which is a dictionary mapping `destination_path` -> `reasoning`.
-4.  Every file from the input list MUST be a key in the "file_mapping" dictionary. Do not omit any files.
-
-Strictly output JSON only.
+Propose a move for every single file listed above: its original path (`source`), its new
+path in the clean structure (`destination`), and one short `reason`. Do not omit any files.
 """
     try:
-        return generate_json(prompt, temperature=0.2)
+        plan = llm.complete(prompt, schema=StructurePlan, thinking="medium").parsed
+        # The rest of the pipeline works with the source -> destination mapping.
+        return {
+            "file_mapping": {m.source: m.destination for m in plan.moves},
+            "placement_reasons": {m.destination: m.reason for m in plan.moves if m.reason},
+        }
     except Exception as e:
         print(f"❌ AI generation failed: {e}")
         return None
@@ -505,8 +498,8 @@ def execute_phase2(work_dir: Path, output_root: Path, auto_confirm: bool = False
         auto_confirm (bool): If True, bypasses the user confirmation prompt
                              and proceeds with the refactoring.
     """
-    if not get_client():
-        print("❌ GOOGLE_API_KEY environment variable is not set.")
+    if not llm.is_configured():
+        print("❌ No AI model is configured. Set a Google API key.")
         return False
 
     work_dir = Path(work_dir)
@@ -540,13 +533,13 @@ def execute_phase2(work_dir: Path, output_root: Path, auto_confirm: bool = False
         return False
 
     invalid_plan_file = work_dir / "phase2_invalid_plan.json"
-    try:
-        jsonschema.validate(instance=ai_plan, schema=STRUCTURE_SCHEMA)
-        print("✅ AI plan is valid.")
-    except jsonschema.ValidationError as e:
-        print(f"❌ AI plan validation failed: {e.message}")
+    mapping = ai_plan.get("file_mapping")
+    if not isinstance(mapping, dict) or not all(isinstance(k, str) and isinstance(v, str)
+                                                 for k, v in mapping.items()):
+        print("❌ The AI plan has no usable file mapping.")
         invalid_plan_file.write_text(json.dumps(ai_plan, indent=2), encoding="utf-8")
         return False
+    print("✅ AI plan received.")
 
     discovered_files = [f for files in file_categories.values() for f in files]
     file_mapping, notes = validate_file_mapping(ai_plan["file_mapping"], discovered_files, output_root)

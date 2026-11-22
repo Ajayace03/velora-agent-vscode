@@ -4,23 +4,43 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { getApiKey, promptForApiKey } from './apiKey';
 import { OUTPUT_DIR_NAME, OUTPUT_MARKER, RunOutcome, parseAgentInput, runAgent } from './agentRunner';
+import { migrateLegacySettings } from './settings';
 import { getWebviewContent } from './webview';
 
 let outputChannel: vscode.OutputChannel;
 let currentPanel: vscode.WebviewPanel | undefined;
 let isRunning = false;
 
+/** Velora 1.x command IDs, still registered so existing keybindings keep working. */
+const LEGACY_COMMANDS: Record<string, string> = {
+    'ai-project-refactorer.start': 'velora.start',
+    'ai-project-refactorer.setApiKey': 'velora.setApiKey',
+};
+
 export function activate(context: vscode.ExtensionContext) {
     outputChannel = vscode.window.createOutputChannel('Velora AI Agent');
-    context.subscriptions.push(
-        outputChannel,
-        vscode.commands.registerCommand('ai-project-refactorer.start', () => showPanel(context)),
-        vscode.commands.registerCommand('ai-project-refactorer.setApiKey', async () => {
+    const commands: Record<string, () => unknown> = {
+        'velora.start': () => showPanel(context),
+        'velora.setApiKey': async () => {
             if (await promptForApiKey(context, true)) {
                 vscode.window.showInformationMessage('Velora: Google API key saved.');
             }
-        }),
-    );
+        },
+    };
+    context.subscriptions.push(outputChannel);
+    for (const [id, handler] of Object.entries(commands)) {
+        context.subscriptions.push(vscode.commands.registerCommand(id, handler));
+    }
+    for (const [legacyId, id] of Object.entries(LEGACY_COMMANDS)) {
+        context.subscriptions.push(vscode.commands.registerCommand(legacyId, () => vscode.commands.executeCommand(id)));
+    }
+
+    // Move `ai-project-refactorer.*` settings to `velora.*` (runs in the background).
+    void migrateLegacySettings().then(moved => {
+        if (moved.length) {
+            outputChannel.appendLine(`Moved settings to the "velora" section: ${[...new Set(moved)].join(', ')}`);
+        }
+    });
 }
 
 function postToPanel(message: unknown) {

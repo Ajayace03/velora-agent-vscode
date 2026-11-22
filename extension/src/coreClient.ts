@@ -1,0 +1,142 @@
+import * as vscode from 'vscode';
+import { ChildProcess, spawn } from 'child_process';
+import { killProcessTree } from './process';
+
+/** Error returned by the core for a request (JSON-RPC error object). */
+export class CoreError extends Error {
+    constructor(message: string, readonly code: number, readonly data?: { phase?: number; exitCode?: number }) {
+        super(message);
+    }
+}
+
+type Pending = { resolve: (value: unknown) => void; reject: (reason: unknown) => void };
+type NotificationHandler = (method: string, params: Record<string, unknown>) => void;
+
+export interface CoreClientOptions {
+    pythonPath: string;
+    /** Folder containing the `velora` package (added to PYTHONPATH). */
+    corePath: string;
+    cwd: string;
+    env?: NodeJS.ProcessEnv;
+    onNotification?: NotificationHandler;
+    /** Lines the core writes to stderr (warnings, tracebacks). */
+    onStderr?: (line: string) => void;
+}
+
+/**
+ * Client for the velora core's JSON-RPC 2.0 server (`python -m velora rpc`):
+ * one JSON message per line over the child process's stdin/stdout.
+ */
+export class CoreClient implements vscode.Disposable {
+    private readonly child: ChildProcess;
+    private readonly pending = new Map<number, Pending>();
+    private nextId = 1;
+    private stdoutBuffer = '';
+    private stderrBuffer = '';
+    private lastStderrLine = '';
+    private exited = false;
+
+    constructor(private readonly options: CoreClientOptions) {
+        this.child = spawn(options.pythonPath, ['-m', 'velora', 'rpc'], {
+            cwd: options.cwd,
+            env: {
+                ...process.env,
+                ...options.env,
+                PYTHONPATH: options.corePath,
+                PYTHONIOENCODING: 'utf-8',
+                PYTHONUNBUFFERED: '1',
+            },
+            windowsHide: true,
+        });
+        this.child.stdout?.on('data', (data: Buffer) => this.onStdout(data.toString('utf8')));
+        this.child.stderr?.on('data', (data: Buffer) => this.onStderr(data.toString('utf8')));
+        this.child.on('error', error => this.failAll(new Error(`Could not start the Velora core: ${error.message}`)));
+        this.child.on('close', code => {
+            this.exited = true;
+            if (this.stderrBuffer) {
+                this.options.onStderr?.(this.stderrBuffer);
+            }
+            const detail = this.lastStderrLine ? `: ${this.lastStderrLine}` : '';
+            this.failAll(new Error(`The Velora core stopped (exit code ${code})${detail}`));
+        });
+    }
+
+    /** Sends a request; cancelling the token stops the core process. */
+    request<T>(method: string, params: Record<string, unknown> = {}, token?: vscode.CancellationToken): Promise<T> {
+        if (this.exited) {
+            return Promise.reject(new Error('The Velora core is not running.'));
+        }
+        const id = this.nextId++;
+        return new Promise<T>((resolve, reject) => {
+            const cancellation = token?.onCancellationRequested(() => {
+                this.pending.delete(id);
+                reject(new vscode.CancellationError());
+                this.dispose();
+            });
+            this.pending.set(id, {
+                resolve: value => { cancellation?.dispose(); resolve(value as T); },
+                reject: reason => { cancellation?.dispose(); reject(reason); },
+            });
+            this.child.stdin?.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+        });
+    }
+
+    dispose(): void {
+        if (!this.exited) {
+            killProcessTree(this.child);
+        }
+    }
+
+    private onStdout(text: string): void {
+        const lines = (this.stdoutBuffer + text).split(/\r?\n/);
+        this.stdoutBuffer = lines.pop() ?? '';
+        for (const line of lines) {
+            if (line.trim()) {
+                this.handleMessage(line);
+            }
+        }
+    }
+
+    private onStderr(text: string): void {
+        const lines = (this.stderrBuffer + text).split(/\r?\n/);
+        this.stderrBuffer = lines.pop() ?? '';
+        for (const line of lines) {
+            if (line.trim()) {
+                this.lastStderrLine = line.trim();
+            }
+            this.options.onStderr?.(line);
+        }
+    }
+
+    private handleMessage(line: string): void {
+        let message: { id?: number | null; method?: string; params?: Record<string, unknown>;
+            result?: unknown; error?: { code: number; message: string; data?: CoreError['data'] } };
+        try {
+            message = JSON.parse(line);
+        } catch {
+            this.options.onStderr?.(`[core] unexpected output: ${line}`);
+            return;
+        }
+        if (message.method && message.id === undefined) {
+            this.options.onNotification?.(message.method, message.params ?? {});
+            return;
+        }
+        const pending = typeof message.id === 'number' ? this.pending.get(message.id) : undefined;
+        if (!pending) {
+            return;
+        }
+        this.pending.delete(message.id as number);
+        if (message.error) {
+            pending.reject(new CoreError(message.error.message, message.error.code, message.error.data));
+        } else {
+            pending.resolve(message.result);
+        }
+    }
+
+    private failAll(error: Error): void {
+        for (const pending of this.pending.values()) {
+            pending.reject(error);
+        }
+        this.pending.clear();
+    }
+}

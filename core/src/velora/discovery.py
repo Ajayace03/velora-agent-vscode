@@ -14,11 +14,22 @@ import sys
 import tomllib
 from pathlib import Path
 
-from common import (
+from pydantic import BaseModel
+
+from velora import llm
+from velora.common import (
     AGENT_VERSION, OUTPUT_DIR_NAME, PERSONAS, PHASE1_DOCUMENT_FILE, PHASE1_METADATA_FILE,
-    add_location_args, generate_json, generate_text, get_client, iter_project_files,
-    resolve_locations, strip_url_credentials,
+    add_location_args, iter_project_files, resolve_locations, strip_url_credentials,
 )
+
+
+class PainPointCluster(BaseModel):
+    name: str
+    items: list[str]
+
+
+class PainPointClusters(BaseModel):
+    clusters: list[PainPointCluster]
 
 # -----------------------------------------------------------------------------
 # Report Templates
@@ -228,19 +239,17 @@ def summarize_and_cluster_pain_points(pain_points):
     prompt = (
         "You are an expert project manager. Analyze the following user-stated pain points. "
         "Group them into 2-3 meaningful, thematic clusters. "
-        "Return a JSON object where keys are your descriptive cluster names and values are the lists of pain points belonging to that cluster.\n\n"
-        f"Pain Points:\n- {pain_points_list}\n\n"
-        "Example Output: {\"Code Modularity Issues\": [\"point a\", \"point b\"], \"Data Accessibility\": [\"point c\"]}\n"
-        "JSON output only."
+        "Give each cluster a short descriptive name and list the pain points that belong to it.\n\n"
+        f"Pain Points:\n- {pain_points_list}\n"
     )
     try:
-        clusters = generate_json(prompt)
-        if (isinstance(clusters, dict) and clusters
-                and all(isinstance(v, list) and all(isinstance(i, str) for i in v) for v in clusters.values())):
+        result = llm.complete(prompt, schema=PainPointClusters, thinking="low")
+        clusters = {c.name: c.items for c in result.parsed.clusters if c.name and c.items}
+        if clusters:
             return clusters
     except Exception:
         pass
-    return {"General Issues": pain_points}  # Fallback if the AI fails or returns another shape
+    return {"General Issues": pain_points}  # Fallback if the AI fails or returns nothing usable
 
 # -----------------------------------------------------------------------------
 # Main Flow
@@ -253,8 +262,8 @@ def execute_phase1(project_path: str, persona: str, pain_points: list, use_cases
     Takes all inputs as parameters and does not use `input()` or `sys.exit()`.
     Returns True on success, False on failure.
     """
-    if not get_client():
-        print("❌ GOOGLE_API_KEY environment variable is not set.")
+    if not llm.is_configured():
+        print("❌ No AI model is configured. Set a Google API key.")
         return False
 
     project_root = Path(project_path).resolve()
@@ -320,7 +329,7 @@ The summary should:
     executive_summary = "AI generation failed. A structured project will be proposed based on the collected metadata."
     error_log = None
     try:
-        executive_summary = generate_text(prompt).strip()
+        executive_summary = llm.complete(prompt, thinking="low").text.strip()
     except Exception as e:
         error_log = str(e)
         print(f"\n⚠️ AI summary generation failed: {e}")

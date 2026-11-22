@@ -13,9 +13,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-from common import (
-    AGENT_VERSION, PHASE1_METADATA_FILE, add_location_args, generate_text, get_client,
-    iter_project_files, module_name_for, resolve_locations,
+from velora import llm
+from velora.common import (
+    AGENT_VERSION, PHASE1_METADATA_FILE, add_location_args, iter_project_files,
+    module_name_for, resolve_locations,
 )
 
 # The AI prompts get a compact project summary capped at this many characters, so
@@ -407,7 +408,7 @@ Make it professional, clear, and tailored to the user's persona and project type
 Output only the README content in Markdown format.
 """
         try:
-            return generate_text(prompt).strip()
+            return llm.complete(prompt, thinking="low").text.strip()
         except Exception as e:
             print(f"❌ AI README generation failed: {e}")
             return self._fallback_readme()
@@ -436,7 +437,7 @@ Make it technical but accessible for developers joining the project.
 Output only the workflow document in Markdown format.
 """
         try:
-            return generate_text(prompt).strip()
+            return llm.complete(prompt, thinking="low").text.strip()
         except Exception as e:
             print(f"❌ Workflow generation failed: {e}")
             return self._fallback_workflow()
@@ -617,8 +618,8 @@ def execute_phase3(work_dir: Path, output_root: Path, run_entry_points: bool = F
     """
     print(f"🚀 Velora Phase 3: Documentation & Verification v{AGENT_VERSION}")
 
-    if not get_client():
-        print("❌ GOOGLE_API_KEY environment variable is not set.")
+    if not llm.is_configured():
+        print("❌ No AI model is configured. Set a Google API key.")
         return False
 
     output_root = Path(output_root)

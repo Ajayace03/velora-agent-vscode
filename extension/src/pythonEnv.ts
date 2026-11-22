@@ -3,6 +3,7 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { lastLine, runProcess } from './process';
+import { SECTION } from './settings';
 
 // Oldest Python still receiving security updates (3.10 reached end of life in October 2026).
 const MIN_PYTHON: [number, number] = [3, 11];
@@ -20,7 +21,7 @@ function describe(python: { command: string; args: string[] }): string {
 
 /** Finds a Python 3.11+ interpreter: the configured path, or common commands. */
 async function findBasePython(output: vscode.OutputChannel): Promise<PythonCommand> {
-    const configured = (vscode.workspace.getConfiguration('ai-project-refactorer').get<string>('pythonPath') ?? '').trim();
+    const configured = (vscode.workspace.getConfiguration(SECTION).get<string>('pythonPath') ?? '').trim();
     const candidates = configured
         ? [{ command: configured, args: [] as string[] }]
         : process.platform === 'win32'
@@ -55,12 +56,12 @@ async function findBasePython(output: vscode.OutputChannel): Promise<PythonComma
         : 'No Python installation was found.';
     output.appendLine(`>>> Python lookup failed: ${problems.join('; ')}`);
     throw new Error(`${hint} Install Python ${MIN_PYTHON.join('.')} or newer, or set ` +
-        `"AI Project Refactorer: Python Path" in Settings.`);
+        `"Velora: Python Path" in Settings.`);
 }
 
 /**
  * Creates (once) a virtual environment for the agent in the extension's global storage
- * and installs its requirements. Reinstalls only when requirements.txt changes.
+ * and installs the core's hash-pinned requirements. Reinstalls only when the lockfile changes.
  * Returns the path to the environment's Python.
  */
 export async function ensurePythonEnvironment(
@@ -74,7 +75,7 @@ export async function ensurePythonEnvironment(
     const venvPython = process.platform === 'win32'
         ? path.join(venvPath, 'Scripts', 'python.exe')
         : path.join(venvPath, 'bin', 'python');
-    const requirementsPath = path.join(context.extensionPath, 'agent', 'requirements.txt');
+    const requirementsPath = path.join(context.extensionPath, 'core', 'requirements.lock');
     const markerPath = path.join(venvPath, MARKER_FILE);
 
     const requirements = fs.readFileSync(requirementsPath, 'utf8');
@@ -104,7 +105,7 @@ export async function ensurePythonEnvironment(
         progress.report({ message: 'Installing the agent\'s Python packages...' });
         output.appendLine('>>> Installing Python packages for the agent...');
         const result = await runProcess(venvPython,
-            ['-m', 'pip', 'install', '--disable-pip-version-check', '-r', requirementsPath],
+            ['-m', 'pip', 'install', '--disable-pip-version-check', '--require-hashes', '-r', requirementsPath],
             { onLine: log, token });
         if (token.isCancellationRequested) {
             throw new vscode.CancellationError();

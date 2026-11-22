@@ -4,7 +4,7 @@ All notable changes to the "velora" extension will be documented in this file.
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
-## [1.2.0] - Unreleased
+## [2.0.0] - Unreleased
 
 ### Fixed
 - Import rewriting now works: relative imports were never rewritten because of a path bug, and absolute imports between project modules (`import utils`, `from helpers import x`) are now rewritten too, including renamed files
@@ -27,14 +27,27 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 - The agent's Python environment lives in extension storage and packages are only reinstalled when requirements change
 - Redesigned form: follows the VS Code theme, has a Content-Security-Policy, uses placeholders instead of prefilled answers and remembers your last answers
 - Only one Velora panel and one run at a time; multi-root workspaces ask which folder to use
-- New settings: `model`, `runEntryPoints`; `pythonPath` now auto-detects Python when empty
+- Settings renamed to `velora.*` (`velora.model`, `velora.customModel`, `velora.pythonPath`, `velora.runEntryPoints`) and commands to `velora.start` / `velora.setApiKey`; 1.x settings are moved automatically and the old command IDs still work. `pythonPath` auto-detects Python when empty
+- Default model is now `gemini-4-hydrogen` (Google reroutes `gemini-2.5-flash` from 1 December 2026); `velora.model` is a dropdown with descriptions
+- AI requests use `thinking_level` instead of `temperature` (removed in newer Gemini models) and Gemini structured output with Pydantic schemas; rate limits and server errors are retried with backoff; clear messages for invalid keys, unknown models and quota limits
+- Token usage is reported after every run
+- The extension talks to the Python core over JSON-RPC (one long-lived process) instead of command-line arguments
+- Python dependencies are installed from a hash-pinned lockfile (`pip --require-hashes`)
 - Extension requires a trusted workspace
 - Minimum Python is now 3.11, the oldest version still receiving security updates (3.9 and 3.10 are end-of-life). The agent uses modern type hints and the built-in `tomllib`, so `pyproject.toml` dependencies (standard `[project]` and Poetry) are now read properly
-- Agent phase files renamed (`phase1_discovery.py`, `phase2_restructure.py`, `phase3_documentation.py`) with shared code in `common.py`
+- Repository split into `extension/` (TypeScript) and `core/` (the `velora-agent` Python package: CLI, JSON-RPC server, pipeline)
 - Smaller package: compressed icon, no Python caches or dev files in the .vsix
 
 ### Added
-- Unit tests for the agent (import rewriting, plan validation, end-to-end Phase 2) and extension activation tests
+- `velora` command-line tool (`velora run`, `velora rpc`, `velora version`) from the `velora-agent` Python package
+- Tests: core pipeline, Gemini provider and JSON-RPC server (34); extension activation, settings migration and real-core JSON-RPC (9), run against both the latest VS Code and the minimum supported version (1.85)
+
+## [1.1.1] - 2026-11-22
+
+### Fixed
+- Switched the AI model from `gemini-2.5-flash` to `gemini-4-hydrogen`. From 1 December 2026 Google automatically routes `gemini-2.5-flash` requests to a smaller model (`gemini-3.5-flash-lite`).
+- Removed the `temperature` setting from AI requests; newer Gemini models no longer accept it.
+- The agent crashed on Python 3.8–3.11 before it started (a syntax error in Phase 1); it now runs on those versions again.
 
 ## [1.1.0] - 2026-03-09
 

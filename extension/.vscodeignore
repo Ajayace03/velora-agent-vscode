@@ -1,14 +1,14 @@
 # Files left out of the packaged extension (.vsix).
+# The Python core is copied into core/ by scripts/bundle-core.mjs before packaging.
 
-# Python virtual environments, caches and agent tests
-agent/.venv/**
+# Python caches
 **/__pycache__/**
 **/*.pyc
-agent/tests/**
 
-# Development dependencies and sources (only the compiled out/ is needed)
+# Development dependencies, sources and tooling (only the compiled out/ is needed)
 node_modules/**
 src/**
+scripts/**
 out/test/**
 **/*.map
 tsconfig.json
@@ -16,15 +16,9 @@ eslint.config.mjs
 .vscode/**
 .vscode-test/**
 .vscode-test.mjs
-vsc-extension-quickstart.md
-.gitignore
 
 # The README banner is loaded from the repository, not from the package
 images/banner_velora.png
 
-# Project planning documents
-docs/**
-
-# Packaged files and git
+# Packaged files
 *.vsix
-.git/**

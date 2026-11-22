@@ -1,11 +1,10 @@
-"""Tests for the Velora agent. Run from the agent folder:
+"""Tests for the Velora pipeline. Run from the core folder:
 
     python -m unittest discover -s tests -v
 
-No network access or real API key is needed: AI calls are replaced with fakes.
+No network access or real API key is needed: AI calls go to a fake provider.
 """
 import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -13,23 +12,14 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-AGENT_DIR = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(AGENT_DIR))
-os.environ.setdefault("GOOGLE_API_KEY", "test-key-not-used")
+from helpers import FakeProvider, write_files
 
 import libcst as cst  # noqa: E402
 
-import common  # noqa: E402
-import phase1_discovery as p1  # noqa: E402
-import phase2_restructure as p2  # noqa: E402
-import phase3_documentation as p3  # noqa: E402
-
-
-def write_files(root: Path, files: dict):
-    for rel, text in files.items():
-        path = root / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+from velora import common, llm  # noqa: E402
+from velora import discovery as p1  # noqa: E402
+from velora import documentation as p3  # noqa: E402
+from velora import restructure as p2  # noqa: E402
 
 
 def rewrite(source: str, current: str, file_mapping: dict):
@@ -213,8 +203,11 @@ class EndToEndTests(unittest.TestCase):
         self.work.mkdir()
         (self.work / common.PHASE1_METADATA_FILE).write_text(json.dumps(
             {"metadata": {"project_root": str(self.project), "persona": "Developer"}}), encoding="utf-8")
+        self.provider = FakeProvider(lambda prompt, schema: "# Generated docs")
+        llm.configure(self.provider)
 
     def tearDown(self):
+        llm.configure(None)
         self.tmp.cleanup()
 
     def run_phase2(self):
@@ -239,10 +232,10 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "MAIN 5 hi2 User")
 
-        with mock.patch.object(p3, "generate_text", return_value="# Generated docs"):
-            issues = []
-            self.assertTrue(p3.execute_phase3(self.work, self.out, run_entry_points=True, issues_out=issues))
+        issues = []
+        self.assertTrue(p3.execute_phase3(self.work, self.out, run_entry_points=True, issues_out=issues))
         self.assertEqual(issues, [])
+        self.assertEqual({c["thinking"] for c in self.provider.calls}, {"low"})  # docs use low thinking
         self.assertEqual((self.out / "README.original.md").read_text(encoding="utf-8"), "# my original readme\n")
         self.assertEqual((self.out / "README.md").read_text(encoding="utf-8"), "# Generated docs")
         init = (self.out / "src" / "core" / "__init__.py").read_text(encoding="utf-8")

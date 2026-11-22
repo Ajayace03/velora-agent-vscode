@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 
 const SECRET_ID = 'velora.googleApiKey';
-const SECTION = 'ai-project-refactorer';
+import { LEGACY_SECTION as SECTION } from './settings';
 const LEGACY_SETTING = 'googleApiKey';
 
 /**

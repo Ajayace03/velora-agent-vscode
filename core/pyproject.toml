@@ -1,0 +1,38 @@
+[project]
+name = "velora-agent"
+version = "2.0.0"
+description = "Restructure, document and verify Python projects with a token-frugal AI agent."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+authors = [{ name = "Ajay Bharathi A" }]
+keywords = ["refactoring", "restructure", "documentation", "ai", "agent", "libcst"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development :: Code Generators",
+]
+# Compatible ranges here; exact, hash-pinned versions for the extension are in requirements.lock.
+dependencies = [
+    "google-genai>=3.6.1,<4",
+    "libcst>=1.9,<2",
+    "pipreqs>=0.5,<0.6",
+    "pydantic>=2.14,<3",
+]
+
+[project.urls]
+Homepage = "https://github.com/Ajayace03/velora-agent-vscode"
+Issues = "https://github.com/Ajayace03/velora-agent-vscode/issues"
+
+[project.scripts]
+velora = "velora.cli:main"
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/velora"]

@@ -1,18 +1,18 @@
 # -----------------------------------------------------------------------------
-# Shared configuration and helpers for the Velora agent phases.
+# Shared configuration and helpers for the Velora pipeline.
 # -----------------------------------------------------------------------------
 # Requires Python 3.11+ (the oldest version still receiving security updates).
-MIN_PYTHON = (3, 11)
+# AI calls live in velora.llm; this module has no model or SDK code.
 import hashlib
-import json
 import os
 import re
 import tempfile
-from pathlib import Path
 from collections.abc import Iterable, Iterator
+from pathlib import Path
 
-AGENT_VERSION = "1.2.0"
-DEFAULT_MODEL = "gemini-2.5-flash"
+from velora import __version__ as AGENT_VERSION
+
+MIN_PYTHON = (3, 11)
 PERSONAS = ["Developer", "Data Scientist", "Researcher", "Student"]
 
 OUTPUT_DIR_NAME = "structured_project"
@@ -28,47 +28,6 @@ IGNORED_DIRS = {
     "node_modules", "build", "dist",
     ".idea", ".velora", OUTPUT_DIR_NAME,
 }
-
-
-def model_name() -> str:
-    """The Gemini model to use; the extension passes its setting through VELORA_MODEL."""
-    return os.getenv("VELORA_MODEL") or DEFAULT_MODEL
-
-
-_client = None
-
-
-def get_client():
-    """Returns a shared Gemini client, or None if GOOGLE_API_KEY is not set."""
-    global _client
-    if _client is None:
-        api_key = os.getenv("GOOGLE_API_KEY")
-        if not api_key:
-            return None
-        from google import genai  # Imported lazily so tests run without network setup.
-        _client = genai.Client(api_key=api_key)
-    return _client
-
-
-def generate_text(prompt: str, json_mode: bool = False, temperature: float | None = None) -> str:
-    """Sends a prompt to Gemini and returns the response text. Raises on failure."""
-    client = get_client()
-    if client is None:
-        raise RuntimeError("GOOGLE_API_KEY environment variable is not set.")
-    config = {}
-    if json_mode:
-        config["response_mime_type"] = "application/json"
-    if temperature is not None:
-        config["temperature"] = temperature
-    response = client.models.generate_content(model=model_name(), contents=prompt, config=config or None)
-    if not response.text:
-        raise RuntimeError("The AI returned an empty response.")
-    return response.text
-
-
-def generate_json(prompt: str, temperature: float | None = None):
-    """Like generate_text, but parses the response as JSON."""
-    return json.loads(generate_text(prompt, json_mode=True, temperature=temperature))
 
 
 def is_ignored_dir(name: str) -> bool:

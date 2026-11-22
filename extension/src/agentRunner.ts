@@ -2,8 +2,9 @@ import * as vscode from 'vscode';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
+import { CoreClient, CoreError } from './coreClient';
 import { ensurePythonEnvironment } from './pythonEnv';
-import { runProcess } from './process';
+import { SECTION } from './settings';
 
 export const PERSONAS = ['Developer', 'Data Scientist', 'Researcher', 'Student'] as const;
 export const OUTPUT_DIR_NAME = 'structured_project';
@@ -17,8 +18,16 @@ export interface AgentInput {
     successMetrics: string;
 }
 
+export interface TokenUsage {
+    inputTokens: number;
+    outputTokens: number;
+    thinkingTokens: number;
+    totalTokens: number;
+    calls: number;
+}
+
 export type RunOutcome =
-    | { status: 'success'; outputPath: string; issues: string[] }
+    | { status: 'success'; outputPath: string; issues: string[]; usage?: TokenUsage }
     | { status: 'cancelled' }
     | { status: 'error'; message: string };
 
@@ -86,75 +95,64 @@ export async function runAgent(
     fs.mkdirSync(workDir, { recursive: true });
     const outputDir = path.join(projectPath, OUTPUT_DIR_NAME);
 
-    const config = vscode.workspace.getConfiguration('ai-project-refactorer');
-    const args = [
-        path.join(context.extensionPath, 'agent', 'run_agent.py'),
-        '--project-path', projectPath,
-        '--work-dir', workDir,
-        '--output-dir', outputDir,
-        '--persona', input.persona,
-        '--pain-points', input.painPoints,
-        '--use-cases', input.useCases,
-        '--success-metrics', input.successMetrics,
-    ];
-    if (config.get<boolean>('runEntryPoints')) {
-        args.push('--run-entry-points');
-    }
-    const env: NodeJS.ProcessEnv = {
-        ...process.env,
-        GOOGLE_API_KEY: apiKey,
-        PYTHONIOENCODING: 'utf-8',
-        PYTHONUNBUFFERED: '1',
-    };
-    const model = (config.get<string>('model') ?? '').trim();
-    if (model) {
-        env.VELORA_MODEL = model;
-    }
+    const config = vscode.workspace.getConfiguration(SECTION);
+    const model = ((config.get<string>('customModel') ?? '').trim() || (config.get<string>('model') ?? '')).trim();
 
     output.appendLine('---------------------------------------------------');
-    let result: { outputPath: string; issues: string[] } | undefined;
-
-    const onLine = (line: string, stream: 'stdout' | 'stderr') => {
-        if (stream === 'stdout' && line.startsWith('{')) {
-            try {
-                const entry = JSON.parse(line);
-                if (entry.type === 'progress') {
-                    const message = entry.phase ? `Phase ${entry.phase}: ${entry.message}` : String(entry.message);
-                    progress.report({ message });
-                    output.appendLine(`>>> ${message}`);
-                    return;
-                }
-                if (entry.type === 'result') {
-                    result = { outputPath: String(entry.outputPath), issues: Array.isArray(entry.issues) ? entry.issues : [] };
-                    return;
-                }
-            } catch {
-                // Not one of our JSON lines; log it as is.
+    // The key travels in the environment, never in protocol messages or logs.
+    const core = new CoreClient({
+        pythonPath,
+        corePath: path.join(context.extensionPath, 'core'),
+        cwd: workDir,
+        env: { GOOGLE_API_KEY: apiKey },
+        onNotification: (method, params) => {
+            if (method === 'progress') {
+                const message = params.phase ? `Phase ${params.phase}: ${params.message}` : String(params.message);
+                progress.report({ message });
+                output.appendLine(`>>> ${message}`);
+            } else if (method === 'log') {
+                output.appendLine(String(params.message ?? ''));
             }
-        }
-        // stderr carries Python warnings and tracebacks; it is logged, not treated as failure.
-        output.appendLine(line);
-    };
+        },
+        // Python warnings and tracebacks: logged, not treated as failure by themselves.
+        onStderr: line => output.appendLine(line),
+    });
 
-    let code: number | null;
     try {
-        ({ code } = await runProcess(pythonPath, args, { cwd: workDir, env, onLine, token }));
+        const info = await core.request<{ version: string; model: string }>('initialize', { model: model || null }, token);
+        output.appendLine(`>>> Velora core ${info.version}, model: ${info.model}`);
+        const result = await core.request<{ outputPath: string; issues: string[]; usage: TokenUsage }>('run', {
+            projectPath,
+            workDir,
+            outputDir,
+            persona: input.persona,
+            painPoints: input.painPoints,
+            useCases: input.useCases,
+            successMetrics: input.successMetrics,
+            runEntryPoints: config.get<boolean>('runEntryPoints') ?? false,
+        }, token);
+        await core.request('shutdown', {}, token).catch(() => undefined);
+        output.appendLine('---------------------------------------------------');
+        output.appendLine(`>>> Velora finished successfully! AI usage: ${result.usage.totalTokens} tokens ` +
+            `in ${result.usage.calls} call(s).`);
+        return { status: 'success', outputPath: result.outputPath || outputDir, issues: result.issues ?? [], usage: result.usage };
     } catch (error) {
-        const message = `Could not start the agent: ${error instanceof Error ? error.message : String(error)}`;
+        output.appendLine('---------------------------------------------------');
+        if (token.isCancellationRequested || error instanceof vscode.CancellationError) {
+            output.appendLine('>>> The agent was cancelled.');
+            return { status: 'cancelled' };
+        }
+        if (error instanceof CoreError) {
+            const exitCode = error.data?.exitCode;
+            // Phase failures get a friendly summary; anything else keeps the core's own message.
+            const known = exitCode !== undefined && exitCode > 1 ? EXIT_CODE_MESSAGES[exitCode] : undefined;
+            output.appendLine(`>>> ${error.message}`);
+            return { status: 'error', message: `${known ?? error.message} See the "Velora AI Agent" output for details.` };
+        }
+        const message = error instanceof Error ? error.message : String(error);
         output.appendLine(`[ERROR] ${message}`);
         return { status: 'error', message };
+    } finally {
+        core.dispose();
     }
-
-    output.appendLine('---------------------------------------------------');
-    if (token.isCancellationRequested) {
-        output.appendLine('>>> The agent was cancelled.');
-        return { status: 'cancelled' };
-    }
-    if (code === 0) {
-        output.appendLine('>>> Velora finished successfully!');
-        return { status: 'success', outputPath: result?.outputPath ?? outputDir, issues: result?.issues ?? [] };
-    }
-    output.appendLine(`>>> The agent exited with code ${code}.`);
-    const message = (code !== null && EXIT_CODE_MESSAGES[code]) || `The agent stopped with exit code ${code}.`;
-    return { status: 'error', message: `${message} See the "Velora AI Agent" output for details.` };
 }
