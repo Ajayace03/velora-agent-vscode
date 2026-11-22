@@ -157,6 +157,55 @@
           "default": "",
           "markdownDescription": "Python interpreter with the project's dependencies, used by the import and test checks. Empty: the project's `.venv`, `venv` or `env` folder if there is one, otherwise Velora's own environment (where third-party imports usually fail, before and after alike)."
         },
+        "velora.generate": {
+          "type": "object",
+          "markdownDescription": "Files Velora generates in the restructured project, from templates (no AI). Files that already exist are never overwritten.",
+          "properties": {
+            "pyproject": {
+              "type": "boolean",
+              "description": "pyproject.toml (PEP 621) with dependencies, ruff and pytest settings; replaces setup.py"
+            },
+            "importContract": {
+              "type": "boolean",
+              "description": "An import-linter layers contract in pyproject.toml, from the current imports between subpackages"
+            },
+            "ci": {
+              "type": "boolean",
+              "description": "A GitHub Actions workflow: lint (errors that break code), import contracts and tests"
+            },
+            "preCommit": {
+              "type": "boolean",
+              "description": "A pre-commit config running ruff"
+            },
+            "envExample": {
+              "type": "boolean",
+              "description": ".env.example listing the environment variables the code reads"
+            },
+            "agentsMd": {
+              "type": "boolean",
+              "description": "AGENTS.md: layout, commands and conventions for contributors and AI assistants"
+            },
+            "testSkeleton": {
+              "type": "boolean",
+              "description": "tests/test_smoke.py checking that every package imports, when the project has no tests"
+            },
+            "migration": {
+              "type": "boolean",
+              "description": "MIGRATION.md: old path -> new path, new import names and new run commands"
+            }
+          },
+          "additionalProperties": false,
+          "default": {
+            "pyproject": true,
+            "importContract": true,
+            "ci": true,
+            "preCommit": true,
+            "envExample": true,
+            "agentsMd": true,
+            "testSkeleton": true,
+            "migration": true
+          }
+        },
         "ai-project-refactorer.googleApiKey": {
           "type": "string",
           "default": "",

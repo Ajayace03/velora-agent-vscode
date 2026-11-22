@@ -111,6 +111,18 @@ export interface Verification {
     notes?: string[];
 }
 
+/** One file from the generate step: created, kept (already there) or skipped. */
+export interface GeneratedFile {
+    path: string;
+    status: 'created' | 'kept' | 'skipped';
+    detail: string;
+}
+
+/** Which files to generate (`velora.generate`); every kind defaults to on. */
+export const GENERATED_KINDS = ['pyproject', 'importContract', 'ci', 'preCommit', 'envExample', 'agentsMd',
+    'testSkeleton', 'migration'] as const;
+export type GenerateOptions = Record<typeof GENERATED_KINDS[number], boolean>;
+
 export interface VerifyOptions {
     importSmoke: boolean;
     runTests: boolean;
@@ -137,6 +149,7 @@ export interface ApplyResult {
     changes: FileChange[];
     budget: { limit: number | null; estimated: number; used: number; skipped: string[] };
     verification: Verification;
+    generated: GeneratedFile[];
 }
 
 export type Outcome<T> =
@@ -159,6 +172,16 @@ export function verifyOptions(): VerifyOptions {
         typeChecker: config.get<string>('verify.typeChecker') === 'off' ? 'off' : 'auto',
         python: python || null,
     };
+}
+
+/** `velora.generate` as the core's `generate` option: unknown keys dropped, non-booleans ignored. */
+export function generateOptions(): GenerateOptions {
+    const value = vscode.workspace.getConfiguration(SECTION).get<Record<string, unknown>>('generate') ?? {};
+    const options = {} as GenerateOptions;
+    for (const kind of GENERATED_KINDS) {
+        options[kind] = typeof value[kind] === 'boolean' ? value[kind] as boolean : true;
+    }
+    return options;
 }
 
 /** One line for the output channel and notifications. */
@@ -341,7 +364,7 @@ export async function applyPlan(
     output.appendLine(`>>> Velora: applying plan ${planId} (${mode === 'git' ? 'git branch' : 'copy'} mode)`);
     const result = await withCore(context, output, apiKey, progress, token, core => core.request<ApplyResult>('apply', {
         planId, workDir: workDirFor(context, projectPath), fileMapping: fileMapping ?? null, mode,
-        verify: verifyOptions(),
+        verify: verifyOptions(), generate: generateOptions(),
     }, token));
     if (result.status === 'success') {
         const r = result.result;

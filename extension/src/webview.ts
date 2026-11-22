@@ -409,8 +409,9 @@ export function getWebviewContent(webview: vscode.Webview): string {
             moved + ' file(s) moved' + (r.mode === 'git' ? ' (recorded as renames in commit ' + (r.commit || '').slice(0, 8) + ')' : ''),
             'Rewrote ' + (rw.pythonFiles || 0) + ' Python file(s), ' + (rw.notebooks || 0) + ' notebook(s), '
                 + (rw.configFiles || 0) + ' config file(s) and ' + (rw.dataPaths || 0) + ' data-file path(s)',
-            'Generated README.md, PROJECT_WORKFLOW.md and any missing project files',
-        ].concat((rw.warnings || []).slice(0, 5)).concat(r.issues.slice(0, 5))
+            'Wrote README.md and PROJECT_WORKFLOW.md',
+            generatedLine(r.generated || []),
+        ].filter(Boolean).concat((rw.warnings || []).slice(0, 5)).concat(r.issues.slice(0, 5))
             .forEach(text => details.appendChild(el('li', { text })));
         $('reveal').hidden = r.mode === 'git';
         renderVerification(r.verification);
@@ -421,6 +422,15 @@ export function getWebviewContent(webview: vscode.Webview): string {
         } else {
             showStatus('success', 'Done. Review the changes, or undo if you do not like the result.');
         }
+    }
+
+    function generatedLine(files) {
+        const created = files.filter(f => f.status === 'created').map(f => f.path);
+        const kept = files.filter(f => f.status === 'kept').map(f => f.path);
+        if (!created.length && !kept.length) { return null; }
+        return (created.length ? 'Generated ' + created.join(', ') : '')
+            + (created.length && kept.length ? '; ' : '')
+            + (kept.length ? 'kept your ' + kept.join(', ') : '');
     }
 
     function renderVerification(v) {

@@ -46,12 +46,12 @@ It uses **Google Gemini AI** to intelligently propose a clean project structure 
 - **Intelligent Import Refactoring** — Uses LibCST to rewrite absolute and relative imports between your modules so your code works in the new structure.
 - **Safe by Design** — The AI's plan is checked before anything moves: every file is kept, nothing is written outside the output folder, and your original files are never modified.
 - **Automated Documentation** — Generates a professional `README.md` and `PROJECT_WORKFLOW.md` tailored to your project (an existing README is kept as `README.original.md`).
-- **Missing File Generation** — Auto-creates `__init__.py`, `.gitignore`, `setup.py`, and `main.py` where needed.
+- **Project File Generation** — Creates `pyproject.toml`, a GitHub Actions CI workflow, a pre-commit config, `.env.example`, `AGENTS.md` (a guide for contributors and AI assistants), `MIGRATION.md` (old path → new path) and a smoke test, plus `__init__.py` and `.gitignore` where needed. All from templates, no AI; your existing files are never overwritten.
 - **Persona-Driven Approach** — Customized for Developers, Data Scientists, Researchers, and Students.
 - **Real-Time Progress Tracking** — Live output in the VS Code Output Channel so you can monitor every step.
 - **Cancellation Support** — Cancel the agent at any time from the progress notification.
 - **Smoke Testing** — Checks the restructured project's syntax and, if you opt in, runs its entry points.
-- **Requirements Management** — Generates `requirements.txt` from the new project's imports.
+- **Requirements Management** — Generates `requirements.txt` from the code's imports (Python files and notebooks), with exact versions from your project's virtual environment when it has one.
 - **Token-Frugal AI** — At most two small AI calls per run, a token budget you control, and an estimate before every run. Velora never sends your file contents.
 - **Secure API Key Storage** — Your Gemini key is kept in VS Code's secure storage, not in `settings.json`.
 
@@ -75,7 +75,7 @@ Phase 2: Execution & Refactoring
 Phase 3: Documentation & Verification
     ↓ AST-based code analysis (classes, functions, entry points)
     ↓ Generates README.md and PROJECT_WORKFLOW.md via AI
-    ↓ Creates missing files (__init__.py, .gitignore, setup.py)
+    ↓ Generates project files (pyproject.toml, CI, pre-commit, .env.example, AGENTS.md, MIGRATION.md)
     ↓ Runs smoke tests to validate the result
 ```
 
@@ -148,6 +148,7 @@ Search for **"Velora"** in Settings (`Ctrl+,`):
 | `velora.verify.typeChecker` | `auto`: also ask pyright/basedpyright about broken imports when one is installed (it only reads code); `off`: skip it | `auto` |
 | `velora.verify.runImportSmokeTest` | Also import every module, before and after, and report modules that only fail after the restructure. Runs on a scratch copy, but **executes your modules' top-level code**. | `false` |
 | `velora.verify.runTests` | Also run pytest before and after and report tests that only fail after the restructure. Runs on a scratch copy, but **executes your tests**. | `false` |
+| `velora.generate` | Which files to generate: `pyproject`, `importContract`, `ci`, `preCommit`, `envExample`, `agentsMd`, `testSkeleton`, `migration`. Existing files are never overwritten. | all on |
 | `velora.verify.projectPython` | Python with your project's dependencies, for the two checks above. Empty: your `.venv`/`venv`/`env`, else Velora's own environment | *(empty)* |
 
 Settings from Velora 1.x (`ai-project-refactorer.*`) are moved to the new names automatically.
@@ -242,7 +243,7 @@ If need to stop the agent mid-run, click the **Cancel** button on the progress n
 - Creates a temporary copy of your project (safety first)
 - **Rewrites imports between your modules** (absolute and relative) using LibCST so nothing breaks
 - Moves files to the new structure
-- Generates `requirements.txt` from the code's imports (falls back to your original one)
+- Keeps your `requirements.txt`, or generates one from the code's imports
 - Saves a detailed refactoring report
 
 ### Phase 3: Documentation & Verification
@@ -250,7 +251,7 @@ If need to stop the agent mid-run, click the **Cancel** button on the progress n
 - Builds an internal dependency graph
 - Generates minimal `__init__.py` files so every folder is a regular package
 - Creates `main.py` if no entry point exists
-- Generates `.gitignore` and `setup.py`
+- Generates `.gitignore`, `pyproject.toml` (with an import-linter contract when the subpackages are layered), a CI workflow, a pre-commit config, `.env.example`, `AGENTS.md`, `MIGRATION.md` and a smoke test (see the `velora.generate` setting)
 - Uses AI to generate a professional `README.md` (keeping your existing one as `README.original.md`)
 - Uses AI to generate a `PROJECT_WORKFLOW.md` (a compact code summary is sent, capped in size)
 - Runs entry points as a smoke test if you turned on `runEntryPoints`
@@ -301,8 +302,11 @@ The AI adapts its restructuring approach based on your selected persona:
 - The import and test checks use your project's Python (`.venv`, `venv` or `env`, or `velora.verify.projectPython`). Without one, third-party imports fail in Velora's own environment; that happens before and after alike, so it does not count as new.
 - A check marked *skipped* did not run (for example pytest is not installed in that Python); the reason is shown next to it.
 
-### "pipreqs failed"
-- This is a non-critical warning. Velora keeps your project's original `requirements.txt` instead.
+### No requirements.txt was generated
+- Velora writes one only when the code imports third-party packages and the project has none. Versions are pinned only when your project has a `.venv`, `venv` or `env` folder with the packages installed; otherwise the names are listed without versions.
+
+### The generated CI fails
+- It checks only errors that break code, import contracts and tests. A failing import contract means code now imports "upwards" between layers (see `AGENTS.md`); fix the import or edit the contract in `pyproject.toml`.
 
 ### An import was "left unchanged"
 - Velora rewrites absolute, relative and dotted imports (including `import pkg.module` and its `pkg.module.x` uses). Imports it cannot resolve safely, such as names imported from one module that now live in several, are listed in the output panel so you can update them by hand.

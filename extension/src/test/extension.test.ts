@@ -4,7 +4,9 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { describeVerification, parseAgentInput, parseEditedMapping, resolveInside, verifyOptions } from '../agentRunner';
+import {
+    GENERATED_KINDS, describeVerification, generateOptions, parseAgentInput, parseEditedMapping, resolveInside, verifyOptions,
+} from '../agentRunner';
 import { CoreClient, CoreError } from '../coreClient';
 import { LEGACY_SECTION, SECTION, migrateLegacySettings } from '../settings';
 
@@ -137,6 +139,21 @@ suite('verification helpers', () => {
             for (const key of ['verify.runTests', 'verify.typeChecker', 'verify.projectPython']) {
                 await config.update(key, undefined, vscode.ConfigurationTarget.Global);
             }
+        }
+    });
+
+    test('generateOptions defaults every kind to on and ignores junk', async () => {
+        const config = vscode.workspace.getConfiguration(SECTION);
+        assert.ok(GENERATED_KINDS.every(kind => generateOptions()[kind] === true));
+        await config.update('generate', { ci: false, agentsMd: 'no' }, vscode.ConfigurationTarget.Global);
+        try {
+            const options = generateOptions();
+            assert.strictEqual(options.ci, false);
+            assert.strictEqual(options.agentsMd, true);     // not a boolean: default
+            assert.strictEqual(options.pyproject, true);
+            assert.deepStrictEqual(Object.keys(options).sort(), [...GENERATED_KINDS].sort());
+        } finally {
+            await config.update('generate', undefined, vscode.ConfigurationTarget.Global);
         }
     });
 
@@ -288,9 +305,16 @@ suite('CoreClient (real core)', function () {
             assert.ok(!fs.existsSync(path.join(project, 'structured_project')), 'planning must not write anything');
             const edited = { ...plan.fileMapping, 'scores.csv': 'data/results/scores.csv' };
             const applied = await client.request<{ runId: string; outputPath: string; changes: unknown[];
-                verification: { passed: boolean; checks: { name: string }[] } }>('apply', {
+                verification: { passed: boolean; checks: { name: string }[] };
+                generated: { path: string; status: string }[] }>('apply', {
                 planId: plan.planId, workDir: work, fileMapping: edited, mode: 'copy', verify: { typeChecker: 'off' },
+                generate: { preCommit: false },
             });
+            const generated = Object.fromEntries(applied.generated.map(g => [g.path, g.status]));
+            assert.strictEqual(generated['pyproject.toml'], 'created');
+            assert.strictEqual(generated['.pre-commit-config.yaml'], 'skipped');
+            assert.ok(fs.existsSync(path.join(applied.outputPath, 'pyproject.toml')));
+            assert.ok(fs.existsSync(path.join(applied.outputPath, 'AGENTS.md')));
             assert.ok(fs.existsSync(path.join(applied.outputPath, 'data', 'results', 'scores.csv')));
             assert.strictEqual(applied.verification.passed, true);
             assert.ok(applied.verification.checks.some(c => c.name === 'imports'));
