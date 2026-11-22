@@ -3,13 +3,20 @@ import * as vscode from 'vscode';
 import * as fs from 'fs';
 import * as path from 'path';
 import { getApiKey, promptForApiKey } from './apiKey';
-import { OUTPUT_DIR_NAME, OUTPUT_MARKER, RunOutcome, isOffline, parseAgentInput, runAgent } from './agentRunner';
+import {
+    ApplyMode, ApplyResult, Outcome, OUTPUT_DIR_NAME, OUTPUT_MARKER, PlanResult, applyPlan, isOffline,
+    parseAgentInput, parseEditedMapping, planProject, undoRun,
+} from './agentRunner';
 import { migrateLegacySettings } from './settings';
 import { getWebviewContent } from './webview';
 
 let outputChannel: vscode.OutputChannel;
 let currentPanel: vscode.WebviewPanel | undefined;
 let isRunning = false;
+
+/** The plan being reviewed, and the last applied run (for diffs and undo). */
+let pending: { projectPath: string; plan: PlanResult; apiKey: string | undefined } | undefined;
+let lastRun: { projectPath: string; result: ApplyResult } | undefined;
 
 /** Velora 1.x command IDs, still registered so existing keybindings keep working. */
 const LEGACY_COMMANDS: Record<string, string> = {
@@ -26,6 +33,8 @@ export function activate(context: vscode.ExtensionContext) {
                 vscode.window.showInformationMessage('Velora: Google API key saved.');
             }
         },
+        'velora.undo': () => handleUndo(context),
+        'velora.reviewChanges': () => reviewChanges(),
     };
     context.subscriptions.push(outputChannel);
     for (const [id, handler] of Object.entries(commands)) {
@@ -62,10 +71,27 @@ function showPanel(context: vscode.ExtensionContext) {
     currentPanel.webview.html = getWebviewContent(currentPanel.webview);
     currentPanel.onDidDispose(() => { currentPanel = undefined; }, undefined, context.subscriptions);
     currentPanel.webview.onDidReceiveMessage(async message => {
-        if (message?.command === 'ready') {
-            postToPanel({ command: 'set-running', running: isRunning });
-        } else if (message?.command === 'submit') {
-            await handleSubmit(context, message.data);
+        switch (message?.command) {
+            case 'ready':
+                postToPanel({ command: 'set-running', running: isRunning });
+                break;
+            case 'submit':
+                await handlePlan(context, message.data);
+                break;
+            case 'approve':
+                await handleApply(context, message.mapping, message.mode);
+                break;
+            case 'undo':
+                await handleUndo(context);
+                break;
+            case 'review':
+                await reviewChanges();
+                break;
+            case 'reveal':
+                if (lastRun) {
+                    await vscode.commands.executeCommand('revealInExplorer', vscode.Uri.file(lastRun.result.outputPath));
+                }
+                break;
         }
     }, undefined, context.subscriptions);
 }
@@ -102,7 +128,22 @@ async function confirmOutputFolder(projectPath: string): Promise<boolean> {
     return choice === 'Replace';
 }
 
-async function handleSubmit(context: vscode.ExtensionContext, data: unknown) {
+async function withBusy<T>(title: string, cancellable: boolean,
+    task: (progress: vscode.Progress<{ message?: string }>, token: vscode.CancellationToken) => Promise<Outcome<T>>,
+): Promise<Outcome<T>> {
+    isRunning = true;
+    postToPanel({ command: 'set-running', running: true, step: title });
+    try {
+        return await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title, cancellable }, task);
+    } catch (error) {
+        return { status: 'error', message: error instanceof Error ? error.message : String(error) };
+    } finally {
+        isRunning = false;
+    }
+}
+
+/** Step 1: plan (nothing is changed) and show the plan for review. */
+async function handlePlan(context: vscode.ExtensionContext, data: unknown) {
     if (isRunning) {
         vscode.window.showWarningMessage('Velora is already running.');
         return;
@@ -127,46 +168,119 @@ async function handleSubmit(context: vscode.ExtensionContext, data: unknown) {
             'or set "Velora: Provider" to offline to restructure without AI.');
         return;
     }
-    if (!(await confirmOutputFolder(projectPath))) {
+
+    const outcome = await withBusy('Velora: planning', true,
+        (progress, token) => planProject(context, outputChannel, projectPath, input, apiKey, progress, token));
+    if (outcome.status === 'success') {
+        pending = { projectPath, plan: outcome.result, apiKey };
+        postToPanel({ command: 'plan-ready', plan: outcome.result });
+    } else {
+        postToPanel({ command: 'run-finished', outcome });
+        notifyFailure(outcome);
+    }
+}
+
+/** Step 2: apply the reviewed (possibly edited) plan. */
+async function handleApply(context: vscode.ExtensionContext, data: unknown, modeValue: unknown) {
+    if (isRunning || !pending) {
         return;
     }
-
-    isRunning = true;
-    postToPanel({ command: 'set-running', running: true });
-    let outcome: RunOutcome;
-    try {
-        outcome = await vscode.window.withProgress({
-            location: vscode.ProgressLocation.Notification,
-            title: 'Velora',
-            cancellable: true,
-        }, (progress, token) => runAgent(context, outputChannel, projectPath, input, apiKey, progress, token));
-    } catch (error) {
-        outcome = { status: 'error', message: error instanceof Error ? error.message : String(error) };
+    const mode: ApplyMode = modeValue === 'git' ? 'git' : 'copy';
+    const mapping = parseEditedMapping(data, pending.plan.fileMapping);
+    if (typeof mapping === 'string') {
+        postToPanel({ command: 'validation-error', message: mapping });
+        return;
     }
-    isRunning = false;
-    postToPanel({ command: 'run-finished', outcome });
-
+    const { projectPath, plan, apiKey } = pending;
+    if (mode === 'git' && !plan.git.clean) {
+        vscode.window.showErrorMessage(`Velora: git-branch mode is not available. ${plan.git.reason ?? ''}`);
+        return;
+    }
+    if (mode === 'copy' && !(await confirmOutputFolder(projectPath))) {
+        return;
+    }
+    const edited = Object.keys(mapping).some(source => mapping[source] !== plan.fileMapping[source]);
+    // Git mode changes files in place: do not offer cancel half-way (undo is available afterwards).
+    const outcome = await withBusy('Velora: restructuring', mode === 'copy',
+        (progress, token) => applyPlan(context, outputChannel, projectPath, plan.planId, edited ? mapping : undefined,
+            mode, apiKey, progress, token));
     if (outcome.status === 'success') {
-        const issues = outcome.issues.length
-            ? ` Smoke tests reported ${outcome.issues.length} issue(s); see the output for details.`
-            : '';
-        const health = outcome.health ? ` Health score ${outcome.health.before} → ${outcome.health.after}.` : '';
-        const warnings = outcome.warnings?.length
-            ? ` ${outcome.warnings.length} data-file path(s) in your code may need updating (see the output).`
-            : '';
+        pending = undefined;
+        lastRun = { projectPath, result: outcome.result };
+    }
+    postToPanel({ command: 'run-finished', outcome });
+    if (outcome.status === 'success') {
+        const r = outcome.result;
+        const where = r.mode === 'git' ? `branch "${r.branch}"` : `"${OUTPUT_DIR_NAME}"`;
+        const health = r.health ? ` Health score ${r.health.before} → ${r.health.after}.` : '';
         const choice = await vscode.window.showInformationMessage(
-            `Velora finished! Your restructured project is in "${OUTPUT_DIR_NAME}".${health}${issues}${warnings}`,
-            'Reveal in Explorer', 'Open in New Window');
-        const uri = vscode.Uri.file(outcome.outputPath);
-        if (choice === 'Reveal in Explorer') {
-            await vscode.commands.executeCommand('revealInExplorer', uri);
-        } else if (choice === 'Open in New Window') {
-            await vscode.commands.executeCommand('vscode.openFolder', uri, { forceNewWindow: true });
+            `Velora finished! Your restructured project is on ${where}.${health}`, 'Review Changes', 'Undo');
+        if (choice === 'Review Changes') {
+            await reviewChanges();
+        } else if (choice === 'Undo') {
+            await handleUndo(context);
         }
-    } else if (outcome.status === 'cancelled') {
-        vscode.window.showInformationMessage('Velora was cancelled.');
     } else {
+        notifyFailure(outcome);
+    }
+}
+
+function notifyFailure(outcome: Outcome<unknown>) {
+    if (outcome.status === 'cancelled') {
+        vscode.window.showInformationMessage('Velora was cancelled.');
+    } else if (outcome.status === 'error') {
         vscode.window.showErrorMessage(`Velora: ${outcome.message}`);
+    }
+}
+
+/** Undo the last run: removes the output folder or deletes the git branch. */
+async function handleUndo(context: vscode.ExtensionContext) {
+    if (isRunning) {
+        return;
+    }
+    const projectPath = lastRun?.projectPath ?? (await pickProjectFolder());
+    if (!projectPath) {
+        return;
+    }
+    const detail = lastRun?.result.mode === 'git'
+        ? `Switches back to "${lastRun.result.originalBranch}" and deletes branch "${lastRun.result.branch}".`
+        : `Deletes the "${OUTPUT_DIR_NAME}" folder Velora created. Your original files are not touched.`;
+    const choice = await vscode.window.showWarningMessage('Undo the last Velora run?', { modal: true, detail }, 'Undo');
+    if (choice !== 'Undo') {
+        return;
+    }
+    const outcome = await withBusy('Velora: undoing', false,
+        (progress, token) => undoRun(context, outputChannel, projectPath, lastRun?.result.runId, progress, token));
+    if (outcome.status === 'success') {
+        lastRun = undefined;
+        postToPanel({ command: 'undone', detail: outcome.result.detail });
+        vscode.window.showInformationMessage(`Velora: ${outcome.result.detail}`);
+    } else {
+        postToPanel({ command: 'set-running', running: false });
+        notifyFailure(outcome);
+    }
+}
+
+/** Side-by-side diffs of every file Velora rewrote (original vs. new location). */
+async function reviewChanges() {
+    if (!lastRun) {
+        vscode.window.showInformationMessage('Velora: no run to review yet.');
+        return;
+    }
+    const { result } = lastRun;
+    const rewritten = result.changes.filter(c => c.rewritten && c.original && fs.existsSync(c.original));
+    const moved = result.changes.filter(c => !c.rewritten && c.from !== c.to).length;
+    if (!rewritten.length) {
+        vscode.window.showInformationMessage(`Velora: no file contents changed (${moved} file(s) only moved).`);
+        return;
+    }
+    const pick = await vscode.window.showQuickPick(
+        rewritten.map(c => ({ label: c.to, description: c.from !== c.to ? `from ${c.from}` : 'rewritten in place', change: c })),
+        { placeHolder: `${rewritten.length} rewritten file(s), ${moved} moved without changes. Pick one to compare.` });
+    if (pick) {
+        const left = vscode.Uri.file(pick.change.original!);
+        const right = vscode.Uri.file(path.join(result.outputPath, pick.change.to));
+        await vscode.commands.executeCommand('vscode.diff', left, right, `${pick.change.from} ↔ ${pick.change.to} (Velora)`);
     }
 }
 

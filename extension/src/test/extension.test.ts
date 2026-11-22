@@ -1,9 +1,10 @@
 import * as assert from 'assert';
+import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { parseAgentInput } from '../agentRunner';
+import { parseAgentInput, parseEditedMapping } from '../agentRunner';
 import { CoreClient, CoreError } from '../coreClient';
 import { LEGACY_SECTION, SECTION, migrateLegacySettings } from '../settings';
 
@@ -27,7 +28,8 @@ suite('Velora extension', () => {
         await extension.activate();
 
         const commands = await vscode.commands.getCommands(true);
-        for (const id of ['velora.start', 'velora.setApiKey', 'ai-project-refactorer.start', 'ai-project-refactorer.setApiKey']) {
+        for (const id of ['velora.start', 'velora.setApiKey', 'velora.undo', 'velora.reviewChanges',
+            'ai-project-refactorer.start', 'ai-project-refactorer.setApiKey']) {
             assert.ok(commands.includes(id), `${id} should be registered`);
         }
     });
@@ -94,6 +96,22 @@ suite('Settings migration', function () {
         const after = vscode.workspace.getConfiguration(SECTION);
         assert.strictEqual(after.inspect('customModel')?.globalValue, 'gemini-5-preview');
         assert.strictEqual(after.inspect('model')?.globalValue, undefined);
+    });
+});
+
+suite('parseEditedMapping', () => {
+    const planned = { 'a.py': 'src/a.py', 'b.csv': 'data/b.csv' };
+
+    test('accepts a full mapping and normalises separators', () => {
+        assert.deepStrictEqual(parseEditedMapping({ 'a.py': ' src\\pkg\\a.py ', 'b.csv': 'b.csv' }, planned),
+            { 'a.py': 'src/pkg/a.py', 'b.csv': 'b.csv' });
+    });
+
+    test('rejects missing or empty destinations and extra junk is ignored', () => {
+        assert.strictEqual(typeof parseEditedMapping({ 'a.py': 'x.py' }, planned), 'string');
+        assert.strictEqual(typeof parseEditedMapping({ 'a.py': ' ', 'b.csv': 'b.csv' }, planned), 'string');
+        assert.strictEqual(typeof parseEditedMapping(null, planned), 'string');
+        assert.deepStrictEqual(parseEditedMapping({ ...planned, 'evil.py': '../x' }, planned), planned);
     });
 });
 
@@ -184,7 +202,103 @@ suite('CoreClient (real core)', function () {
             await client.request('shutdown');
         } finally {
             client.dispose();
-            fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+            removeTemp(tmp);
+        }
+    });
+
+    /** Deletes a temp folder; git's object files are read-only on Windows, so clear that first. */
+    function removeTemp(folder: string) {
+        const makeWritable = (p: string) => {
+            for (const entry of fs.readdirSync(p, { withFileTypes: true })) {
+                const full = path.join(p, entry.name);
+                if (entry.isDirectory()) {
+                    makeWritable(full);
+                } else {
+                    fs.chmodSync(full, 0o666);
+                }
+            }
+        };
+        try {
+            makeWritable(folder);
+        } catch {
+            // best effort
+        }
+        fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    }
+
+    /** A small project in a fresh temp folder; returns its paths. */
+    function makeProject() {
+        const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'velora-ext-'));
+        const project = path.join(tmp, 'homework');
+        fs.mkdirSync(project);
+        fs.writeFileSync(path.join(project, 'main.py'),
+            'import helpers\n\nif __name__ == "__main__":\n    print(helpers.greet())\n');
+        fs.writeFileSync(path.join(project, 'helpers.py'), 'def greet():\n    return "hi"\n');
+        fs.writeFileSync(path.join(project, 'scores.csv'), 'a,b\n1,2\n');
+        return { tmp, project, work: path.join(tmp, 'work') };
+    }
+
+    test('plan, apply an edited plan, then undo (copy mode)', async function () {
+        if (!pythonPath) {
+            this.skip();
+        }
+        this.timeout(120000);
+        const { tmp, project, work } = makeProject();
+        const client = new CoreClient({ pythonPath: pythonPath!, corePath, cwd: os.tmpdir(), env: { GOOGLE_API_KEY: '' } });
+        try {
+            await client.request('initialize', {});
+            const plan = await client.request<{ planId: string; fileMapping: Record<string, string> }>('plan', {
+                projectPath: project, workDir: work, persona: 'Student', painPoints: 'messy', useCases: 'tidy', offline: true,
+            });
+            assert.ok(!fs.existsSync(path.join(project, 'structured_project')), 'planning must not write anything');
+            const edited = { ...plan.fileMapping, 'scores.csv': 'data/results/scores.csv' };
+            const applied = await client.request<{ runId: string; outputPath: string; changes: unknown[] }>('apply', {
+                planId: plan.planId, workDir: work, fileMapping: edited, mode: 'copy',
+            });
+            assert.ok(fs.existsSync(path.join(applied.outputPath, 'data', 'results', 'scores.csv')));
+            const undone = await client.request<{ runId: string }>('undo', { workDir: work });
+            assert.strictEqual(undone.runId, applied.runId);
+            assert.ok(!fs.existsSync(path.join(project, 'structured_project')));
+            await client.request('shutdown');
+        } finally {
+            client.dispose();
+            removeTemp(tmp);
+        }
+    });
+
+    test('git-branch mode commits on a new branch and undo restores the original', async function () {
+        if (!pythonPath) {
+            this.skip();
+        }
+        this.timeout(120000);
+        const { tmp, project, work } = makeProject();
+        const env = { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.invalid',
+            GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.invalid' };
+        const git = (...args: string[]) => execFileSync('git', ['-C', project, ...args], { env, encoding: 'utf8' }).trim();
+        git('init', '-q', '-b', 'main');
+        git('add', '-A');
+        git('commit', '-q', '-m', 'initial');
+        const client = new CoreClient({ pythonPath: pythonPath!, corePath, cwd: os.tmpdir(), env: { ...env, GOOGLE_API_KEY: '' } });
+        try {
+            await client.request('initialize', {});
+            const plan = await client.request<{ planId: string; git: { clean: boolean } }>('plan', {
+                projectPath: project, workDir: work, persona: 'Student', painPoints: 'messy', useCases: 'tidy', offline: true,
+            });
+            assert.strictEqual(plan.git.clean, true);
+            const applied = await client.request<{ branch: string; commit: string }>('apply', {
+                planId: plan.planId, workDir: work, mode: 'git',
+            });
+            assert.strictEqual(git('rev-parse', '--abbrev-ref', 'HEAD'), applied.branch);
+            assert.ok(fs.existsSync(path.join(project, 'src', 'main.py')));
+            assert.strictEqual(git('status', '--porcelain'), '');
+            await client.request('undo', { workDir: work });
+            assert.strictEqual(git('rev-parse', '--abbrev-ref', 'HEAD'), 'main');
+            assert.ok(fs.existsSync(path.join(project, 'main.py')));
+            assert.ok(!git('branch', '--list').includes('velora/'));
+            await client.request('shutdown');
+        } finally {
+            client.dispose();
+            removeTemp(tmp);
         }
     });
 

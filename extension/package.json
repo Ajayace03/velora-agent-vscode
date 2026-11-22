@@ -56,6 +56,16 @@
         "command": "velora.setApiKey",
         "title": "Set Google API Key",
         "category": "Velora"
+      },
+      {
+        "command": "velora.reviewChanges",
+        "title": "Review Changes from the Last Run",
+        "category": "Velora"
+      },
+      {
+        "command": "velora.undo",
+        "title": "Undo Last Run",
+        "category": "Velora"
       }
     ],
     "configuration": {

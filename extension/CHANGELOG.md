@@ -12,6 +12,7 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 - The AI's file plan is validated before anything moves: no writes outside the output folder, files the AI left out are kept, invented files are ignored, duplicate destinations are resolved
 - `requirements.txt` generation: pipreqs is now found (it was looked up on PATH), and the pip-chill fallback, which listed the agent's own packages, is replaced by the project's original file
 - Requirements cleanup no longer drops packages whose names contain "debug" or "testlib"
+- An existing `requirements.txt` is never overwritten any more (it used to be replaced by a generated one, losing pinned versions); one is generated only when the project has none
 - The success message is no longer shown when the agent fails
 - Python not being installed now shows a clear message instead of an unhandled error
 - Progress lines split across output chunks are parsed correctly
@@ -39,6 +40,12 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 - Smaller package: compressed icon, no Python caches or dev files in the .vsix
 
 ### Added
+- **Review before anything changes**: Velora plans first and shows the plan in the panel, grouped by destination folder with the reason for each folder. Edit any destination, keep files where they are, filter the list, then apply. Edited plans are checked again before they are applied
+- **Git-branch mode**: restructure in place on a new `velora/restructure-<time>` branch with one commit; git records the moves as renames, so file history follows them. Requires a clean working tree. Any failure rolls back completely
+- **Undo** (`Velora: Undo Last Run`, panel button, `velora undo`): removes the copy-mode output folder, or switches back to the original branch and deletes Velora's branch (refused once the branch has been merged). Runs interrupted half-way can be undone too
+- **Review Changes** (`Velora: Review Changes from the Last Run`): side-by-side diffs of every file Velora rewrote
+- **More rewrites keep the code working**: `import pkg.module` without `as` (and every `pkg.module.x` use), data-file paths in code (`pd.read_csv("sales.csv")` -> `"data/raw/sales.csv"`), imports and paths inside Jupyter notebooks (relative to the notebook's new folder; magics preserved), and moved paths and `module:function` entry points in pyproject.toml, setup.cfg, Dockerfile, Makefile and CI workflows
+- Command line: `velora plan`, `velora apply --plan-id … [--mode git] [--mapping-file …]`, `velora undo`, `velora history`, `velora run --mode git`; JSON-RPC `plan`, `apply`, `undo`, `history`
 - **Token-minimal AI**: a run makes at most two small AI calls. Everything checkable is decided locally; the AI only chooses folders for groups of related modules (a compact prompt that lists groups, never file contents) and writes a few short, length-limited prose fields for the docs. The planning call is skipped entirely when the rules already decide everything. Measured on the same projects as before: about 1.3k tokens instead of 5.7k for 30 files, 4.1k instead of 25k for 160 files, 3.2k instead of 46k for 700 files
 - **Token budget** (`velora.maxTokensPerRun`, default 10,000; `--max-tokens`): an AI step that would exceed it is skipped and its no-AI result is used; the run reports the estimate, the budget, the tokens used and any skipped steps
 - **Pre-flight estimate**: `velora estimate` and the JSON-RPC `estimate` method compute a run's expected token use locally, without calling the AI; every run logs it before starting
@@ -53,7 +60,7 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 - Restructured projects use the standard **src layout**: code in `src/<package>/`, imported as `<package>.…` (not `src.…`), with a `setup.py` for `pip install -e .`
 - Sample-project corpus (`corpus/`) used to test the whole pipeline offline
 - `velora` command-line tool (`velora run`, `velora rpc`, `velora version`) from the `velora-agent` Python package
-- Tests: core pipeline, analysis, AI planner, budget, Gemini provider, JSON-RPC server, CLI and the corpus in offline and AI mode (76); extension activation, settings migration, real-core JSON-RPC and a full offline run (10), run against both the latest VS Code and the minimum supported version (1.85)
+- Tests: core pipeline, analysis, AI planner, budget, rewrites, plan/apply/undo on real git repositories, Gemini provider, JSON-RPC server, CLI and the corpus in offline and AI mode (91); extension activation, settings migration, plan validation, and real-core plan/apply/undo in copy and git mode (14), run against both the latest VS Code and the minimum supported version (1.85)
 
 ## [1.1.1] - 2026-11-22
 

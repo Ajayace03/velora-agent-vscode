@@ -11,6 +11,8 @@ export const OUTPUT_DIR_NAME = 'structured_project';
 export const OUTPUT_MARKER = '.velora-output';
 const MAX_FIELD_LENGTH = 2000;
 
+export type ApplyMode = 'copy' | 'git';
+
 export interface AgentInput {
     persona: typeof PERSONAS[number];
     painPoints: string;
@@ -32,28 +34,68 @@ export interface HealthChange {
     change: number;
 }
 
-/** What the core's `run` method returns. */
-export interface RunResult {
+export interface GitInfo {
+    isRepo: boolean;
+    clean: boolean;
+    branch: string | null;
+    reason: string | null;
+}
+
+/** What the core's `plan` method returns (nothing has been written yet). */
+export interface PlanResult {
+    planId: string;
+    fileMapping: Record<string, string>;
+    reasons: Record<string, string>;
+    groups: { id: string; label: string; modules: string[] }[];
+    warnings: string[];
+    notes: string[];
+    source: string;
+    persona: string;
+    healthBefore: { score: number; deductions: { points: number; reason: string }[] } | null;
+    gitignored: number;
+    projectRoot: string;
+    outputRoot: string;
+    usage: TokenUsage;
+    estimate: { total: number; aiCalls: number };
+    git: GitInfo;
+}
+
+export interface FileChange {
+    from: string;
+    to: string;
+    rewritten: boolean;
+    original: string | null;
+}
+
+/** What the core's `apply` method returns. */
+export interface ApplyResult {
+    runId: string;
+    mode: ApplyMode;
     outputPath: string;
+    branch: string | null;
+    originalBranch: string | null;
+    commit: string | null;
     issues: string[];
     usage: TokenUsage;
     health: HealthChange | null;
     warnings: string[];
     gitignored: number;
     offline: boolean;
+    rewrites: { pythonFiles: number; notebooks: number; configFiles: number; dataPaths: number; warnings: string[] };
+    dataPaths: string[];
+    changes: FileChange[];
     budget: { limit: number | null; estimated: number; used: number; skipped: string[] };
 }
+
+export type Outcome<T> =
+    | { status: 'success'; result: T }
+    | { status: 'cancelled' }
+    | { status: 'error'; message: string };
 
 /** True when Velora is set to plan without any AI (no API key needed). */
 export function isOffline(): boolean {
     return vscode.workspace.getConfiguration(SECTION).get<string>('provider') === 'offline';
 }
-
-export type RunOutcome =
-    | { status: 'success'; outputPath: string; issues: string[]; usage?: TokenUsage; health?: HealthChange | null;
-        warnings?: string[]; offline?: boolean }
-    | { status: 'cancelled' }
-    | { status: 'error'; message: string };
 
 /** Validates the form data posted by the webview. Returns the input or an error message. */
 export function parseAgentInput(data: unknown): AgentInput | string {
@@ -80,27 +122,50 @@ export function parseAgentInput(data: unknown): AgentInput | string {
     return { persona: persona as AgentInput['persona'], ...(values as Record<typeof fields[number], string>) };
 }
 
+/** Validates an edited plan sent by the webview: every planned file, mapped to a non-empty path. */
+export function parseEditedMapping(data: unknown, planned: Record<string, string>): Record<string, string> | string {
+    if (typeof data !== 'object' || data === null) {
+        return 'Invalid plan.';
+    }
+    const record = data as Record<string, unknown>;
+    const mapping: Record<string, string> = {};
+    for (const source of Object.keys(planned)) {
+        const destination = record[source];
+        if (typeof destination !== 'string' || !destination.trim()) {
+            return `Missing destination for ${source}.`;
+        }
+        mapping[source] = destination.trim().replace(/\\/g, '/');
+    }
+    return mapping;
+}
+
 const EXIT_CODE_MESSAGES: Record<number, string> = {
     1: 'The agent hit an unexpected error.',
-    2: 'Phase 1 (Discovery & Strategy) failed. Check that your API key is valid.',
-    3: 'Phase 2 (Execution & Refactoring) failed.',
-    4: 'Phase 3 (Documentation & Verification) failed.',
+    2: 'Discovery failed. Check that your API key is valid.',
+    3: 'Planning or restructuring failed.',
+    4: 'Documentation & verification failed.',
 };
 
-export async function runAgent(
+/** Velora's work folder for a project (plans and run history), in extension storage. */
+export function workDirFor(context: vscode.ExtensionContext, projectPath: string): string {
+    const projectId = crypto.createHash('sha1').update(projectPath).digest('hex').slice(0, 12);
+    const workDir = path.join(context.globalStorageUri.fsPath, 'runs', projectId);
+    fs.mkdirSync(workDir, { recursive: true });
+    return workDir;
+}
+
+/**
+ * Prepares Python, starts the core, runs `action` with it and shuts it down.
+ * Errors and cancellation become an Outcome; the API key goes only in the environment.
+ */
+async function withCore<T>(
     context: vscode.ExtensionContext,
     output: vscode.OutputChannel,
-    projectPath: string,
-    input: AgentInput,
     apiKey: string | undefined,
     progress: vscode.Progress<{ message?: string }>,
     token: vscode.CancellationToken,
-): Promise<RunOutcome> {
-    output.clear();
-    output.show(true);
-    output.appendLine('>>> Starting Velora AI Agent...');
-    output.appendLine(`>>> Project: ${projectPath}`);
-
+    action: (core: CoreClient) => Promise<T>,
+): Promise<Outcome<T>> {
     let pythonPath: string;
     try {
         pythonPath = await ensurePythonEnvironment(context, output, progress, token);
@@ -113,21 +178,12 @@ export async function runAgent(
         return { status: 'error', message };
     }
 
-    // Intermediate files go to the extension's storage, not into the user's project.
-    const projectId = crypto.createHash('sha1').update(projectPath).digest('hex').slice(0, 12);
-    const workDir = path.join(context.globalStorageUri.fsPath, 'runs', projectId);
-    fs.mkdirSync(workDir, { recursive: true });
-    const outputDir = path.join(projectPath, OUTPUT_DIR_NAME);
-
     const config = vscode.workspace.getConfiguration(SECTION);
     const model = ((config.get<string>('customModel') ?? '').trim() || (config.get<string>('model') ?? '')).trim();
-
-    output.appendLine('---------------------------------------------------');
-    // The key travels in the environment, never in protocol messages or logs.
     const core = new CoreClient({
         pythonPath,
         corePath: path.join(context.extensionPath, 'core'),
-        cwd: workDir,
+        cwd: context.globalStorageUri.fsPath,
         env: { GOOGLE_API_KEY: apiKey ?? '' },
         onNotification: (method, params) => {
             if (method === 'progress') {
@@ -141,37 +197,15 @@ export async function runAgent(
         // Python warnings and tracebacks: logged, not treated as failure by themselves.
         onStderr: line => output.appendLine(line),
     });
-
     try {
         const info = await core.request<{ version: string; model: string }>('initialize', { model: model || null }, token);
-        output.appendLine(`>>> Velora core ${info.version}, model: ${info.model}`);
-        const offline = isOffline();
-        const result = await core.request<RunResult>('run', {
-            projectPath,
-            workDir,
-            outputDir,
-            persona: input.persona,
-            painPoints: input.painPoints,
-            useCases: input.useCases,
-            successMetrics: input.successMetrics,
-            runEntryPoints: config.get<boolean>('runEntryPoints') ?? false,
-            offline,
-            maxTokens: config.get<number>('maxTokensPerRun') ?? 10000,
-        }, token);
+        output.appendLine(`>>> Velora core ${info.version}, model: ${isOffline() ? 'offline (no AI)' : info.model}`);
+        const result = await action(core);
         await core.request('shutdown', {}, token).catch(() => undefined);
-        output.appendLine('---------------------------------------------------');
-        const limit = result.budget?.limit ? ` of a ${result.budget.limit}-token budget` : '';
-        const usage = offline ? 'offline, no AI used'
-            : `AI usage: ${result.usage.totalTokens} tokens in ${result.usage.calls} call(s)${limit}`;
-        output.appendLine(`>>> Velora finished successfully! (${usage})`);
-        return {
-            status: 'success', outputPath: result.outputPath || outputDir, issues: result.issues ?? [],
-            usage: result.usage, health: result.health, warnings: result.warnings ?? [], offline: result.offline,
-        };
+        return { status: 'success', result };
     } catch (error) {
-        output.appendLine('---------------------------------------------------');
         if (token.isCancellationRequested || error instanceof vscode.CancellationError) {
-            output.appendLine('>>> The agent was cancelled.');
+            output.appendLine('>>> Cancelled.');
             return { status: 'cancelled' };
         }
         if (error instanceof CoreError) {
@@ -179,7 +213,7 @@ export async function runAgent(
             // Phase failures get a friendly summary; anything else keeps the core's own message.
             const known = exitCode !== undefined && exitCode > 1 ? EXIT_CODE_MESSAGES[exitCode] : undefined;
             output.appendLine(`>>> ${error.message}`);
-            return { status: 'error', message: `${known ?? error.message} See the "Velora AI Agent" output for details.` };
+            return { status: 'error', message: known ? `${known} ${error.message}` : error.message };
         }
         const message = error instanceof Error ? error.message : String(error);
         output.appendLine(`[ERROR] ${message}`);
@@ -187,4 +221,58 @@ export async function runAgent(
     } finally {
         core.dispose();
     }
+}
+
+/** Step 1: analyse the project and build a plan. Nothing in the project changes. */
+export async function planProject(
+    context: vscode.ExtensionContext, output: vscode.OutputChannel, projectPath: string, input: AgentInput,
+    apiKey: string | undefined, progress: vscode.Progress<{ message?: string }>, token: vscode.CancellationToken,
+): Promise<Outcome<PlanResult>> {
+    output.clear();
+    output.show(true);
+    output.appendLine(`>>> Velora: planning ${projectPath}`);
+    const config = vscode.workspace.getConfiguration(SECTION);
+    return withCore(context, output, apiKey, progress, token, core => core.request<PlanResult>('plan', {
+        projectPath,
+        workDir: workDirFor(context, projectPath),
+        outputDir: path.join(projectPath, OUTPUT_DIR_NAME),
+        persona: input.persona,
+        painPoints: input.painPoints,
+        useCases: input.useCases,
+        successMetrics: input.successMetrics,
+        runEntryPoints: config.get<boolean>('runEntryPoints') ?? false,
+        offline: isOffline(),
+        maxTokens: config.get<number>('maxTokensPerRun') ?? 10000,
+    }, token));
+}
+
+/** Step 2: apply a reviewed (possibly edited) plan in copy or git-branch mode. */
+export async function applyPlan(
+    context: vscode.ExtensionContext, output: vscode.OutputChannel, projectPath: string, planId: string,
+    fileMapping: Record<string, string> | undefined, mode: ApplyMode, apiKey: string | undefined,
+    progress: vscode.Progress<{ message?: string }>, token: vscode.CancellationToken,
+): Promise<Outcome<ApplyResult>> {
+    output.appendLine('---------------------------------------------------');
+    output.appendLine(`>>> Velora: applying plan ${planId} (${mode === 'git' ? 'git branch' : 'copy'} mode)`);
+    const result = await withCore(context, output, apiKey, progress, token, core => core.request<ApplyResult>('apply', {
+        planId, workDir: workDirFor(context, projectPath), fileMapping: fileMapping ?? null, mode,
+    }, token));
+    if (result.status === 'success') {
+        const r = result.result;
+        const usage = r.offline ? 'offline, no AI used' : `AI usage: ${r.usage.totalTokens} tokens in ${r.usage.calls} call(s)`
+            + (r.budget?.limit ? ` of a ${r.budget.limit}-token budget` : '');
+        output.appendLine(`>>> Velora finished successfully! (${usage})`);
+    }
+    return result;
+}
+
+/** Undo a run (the last one by default): remove the output folder or delete the git branch. */
+export async function undoRun(
+    context: vscode.ExtensionContext, output: vscode.OutputChannel, projectPath: string, runId: string | undefined,
+    progress: vscode.Progress<{ message?: string }>, token: vscode.CancellationToken,
+): Promise<Outcome<{ runId: string; mode: ApplyMode; detail: string }>> {
+    output.appendLine(`>>> Velora: undoing ${runId ?? 'the last run'}`);
+    return withCore(context, output, undefined, progress, token, core => core.request('undo', {
+        workDir: workDirFor(context, projectPath), runId: runId ?? null,
+    }, token));
 }

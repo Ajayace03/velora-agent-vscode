@@ -10,6 +10,10 @@ velora run --project-path path/to/project --persona Developer \
            --pain-points "messy imports,no docs" --use-cases "src layout,docs"
 velora run --project-path path/to/project --persona Student --offline   # no AI, no key
 velora estimate --project-path path/to/project --persona Developer      # expected AI tokens
+velora plan --project-path path/to/project --persona Developer --offline # plan only (prints planId)
+velora apply --project-path path/to/project --plan-id <planId> --mode git # apply on a new branch
+velora undo --project-path path/to/project                              # undo the last run
+velora history --project-path path/to/project
 velora rpc                           # JSON-RPC over stdio (used by the extension)
 velora version
 ```
@@ -36,7 +40,9 @@ uv pip compile pyproject.toml --universal --python-version 3.11 --generate-hashe
 |---|---|
 | `cli.py` | `velora` command |
 | `rpc.py` | JSON-RPC 2.0 server over stdio |
-| `pipeline.py` | Runs the phases in order |
+| `pipeline.py` | The workflow: create_plan, apply_plan (copy or git branch), undo_run, run history |
+| `rewrite.py` | Rewrites imports, data-file paths, notebooks and config files after the move |
+| `gitops.py` | Git helpers for git-branch mode, limited to the project folder |
 | `discovery.py` / `restructure.py` / `documentation.py` | Phases 1–3 |
 | `scan.py` | Finds files (respecting `.gitignore`) and classifies each by kind |
 | `analysis.py` | Per-module facts, import graph, cycles, unresolved imports, frameworks — all local |

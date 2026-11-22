@@ -167,11 +167,17 @@ Settings from Velora 1.x (`ai-project-refactorer.*`) are moved to the new names 
    - **Define your goals** — What do you want the agent to accomplish?
    - **Set success metrics** — How will you measure if it worked?
 
-4. **Start the agent** — Click **"Start Velora"** and watch the transformation begin.
+4. **Plan** — Click **"Plan the restructure"**. Velora analyses the project and shows the plan; **nothing changes yet**.
+
+5. **Review and edit** — Every move is listed by destination folder with a reason. Change any destination, tick *keep in place* for files that should not move, and choose where the result goes:
+   - **Copy to `structured_project/`** — your original files stay untouched.
+   - **Restructure in place on a new git branch** — available when the project is in a git repository with no uncommitted changes. Velora creates `velora/restructure-<time>`, moves the files (git keeps their history as renames) and commits once.
+
+   Then click **Apply plan**.
 
 5. **Monitor progress** — Check the **"Velora AI Agent"** Output Channel (bottom panel → dropdown → select "Velora AI Agent") for detailed real-time logs.
 
-6. **Review the output** — Your restructured project will be in the `structured_project/` folder inside your workspace. Velora reports the project's **health score before and after** (0–100, with the reason for every point lost) and offers to reveal the result or open it in a new window.
+6. **Check the result** — Your restructured project will be in the `structured_project/` folder inside your workspace. Velora reports the project's **health score before and after** (0–100, with the reason for every point lost) and lists what it rewrote. **Review changes** opens side-by-side diffs of every rewritten file, and **Undo** removes the output folder or deletes the git branch (also available as `Velora: Undo Last Run`).
 
 Files matched by your `.gitignore` (often large data folders) are not copied; the output panel says how many were skipped. If your code opens data files by path (for example `pd.read_csv("sales.csv")`) and those files moved, Velora lists each one so you can update the path.
 
@@ -268,7 +274,13 @@ The AI adapts its restructuring approach based on your selected persona:
 - This is a non-critical warning. Velora keeps your project's original `requirements.txt` instead.
 
 ### An import was "left unchanged"
-- A few import forms (such as `import pkg.module` without `as`) can't be rewritten automatically. The output panel lists each one so you can update it by hand.
+- Velora rewrites absolute, relative and dotted imports (including `import pkg.module` and its `pkg.module.x` uses). Imports it cannot resolve safely, such as names imported from one module that now live in several, are listed in the output panel so you can update them by hand.
+
+### "Git-branch mode is not available"
+- The project must be in a git repository with a current branch and no uncommitted, untracked or staged changes. Commit, stash or `.gitignore` them, then plan again.
+
+### Undo says the commit is "already part of" a branch
+- Velora's branch was merged. Undo only deletes unmerged branches; use `git revert` on the merge to go back.
 
 ---
 
