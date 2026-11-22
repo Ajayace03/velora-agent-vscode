@@ -9,11 +9,12 @@ import argparse
 import json
 import re
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
 from velora import llm
+from velora.generate import detect_dependencies, requirements_text
+from velora.verify.runtime import find_project_python
 from velora.analysis import analyze_project
 from velora.health import format_report as format_health
 from velora.health import health_report
@@ -111,8 +112,9 @@ def generate_requirements(target_root: Path, original_project_root: Path) -> str
     """
     Makes sure the restructured project has a requirements.txt. An existing file is
     never overwritten (it may pin versions): keep the one in the new structure, else
-    copy the original project's, else generate one with pipreqs from the imports.
-    Returns "kept", "copied", "generated" or "missing".
+    copy the original project's, else generate one from the code's imports (locally;
+    versions come from the project's own .venv/venv/env when there is one).
+    Returns "kept", "copied", "generated" or "missing" (no third-party imports).
     """
     target_root = Path(target_root)
     target = target_root / "requirements.txt"
@@ -124,23 +126,16 @@ def generate_requirements(target_root: Path, original_project_root: Path) -> str
         shutil.copyfile(original, target)
         print("👉 Copied the original project's requirements.txt.")
         return "copied"
-    try:
-        # Run pipreqs through this interpreter: the agent's venv Scripts/bin folder is not
-        # on PATH, so a bare "pipreqs" command is usually not found.
-        # Output is captured so its log lines on stderr don't show up as agent errors.
-        subprocess.run(
-            [sys.executable, "-m", "pipreqs.pipreqs", str(target_root), "--encoding", "utf-8"],
-            capture_output=True, text=True, check=True,
-        )
-        print("✅ requirements.txt generated from the code's imports (pipreqs).")
-        return "generated"
-    except subprocess.CalledProcessError as e:
-        details = (e.stderr or e.stdout or "").strip().splitlines()
-        print(f"⚠️ pipreqs failed: {details[-1] if details else e}")
-    except Exception as e:
-        print(f"⚠️ pipreqs failed: {e}")
-    print("⚠️ No requirements.txt could be generated; add one by hand.")
-    return "missing"
+    python, source = find_project_python(Path(original_project_root))
+    project_python = None if python == sys.executable and source.startswith("Velora") else python
+    deps = detect_dependencies(analyze_project(target_root), project_python)
+    if not deps.runtime:
+        print("ℹ️ The code imports no third-party packages; no requirements.txt needed.")
+        return "missing"
+    target.write_text(requirements_text(deps), encoding="utf-8")
+    pinned = " with versions from the project's environment" if deps.pinned_from else ""
+    print(f"✅ requirements.txt generated from the code's imports ({len(deps.runtime)} package(s){pinned}).")
+    return "generated"
 
 
 def clean_requirements(req_file: Path):

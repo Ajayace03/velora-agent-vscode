@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 
 from velora import llm
+from velora.generate import GenerateOptions, GenerationContext, fill_description, generate_project_files
 from velora.docs_writer import (
     DOCS_EXPECTED_OUTPUT, DOCS_THINKING, DocsContext, DocsProse, build_context, render_readme,
     render_workflow,
@@ -195,7 +196,6 @@ class MissingFileGenerator:
         self._generate_init_files()
         self._generate_main_file()
         self._generate_gitignore()
-        self._generate_setup_py()
 
         print("✅ Missing files generated.")
 
@@ -289,38 +289,6 @@ Thumbs.db
         gitignore_path.write_text(content, encoding='utf-8')
         print("Created: .gitignore")
 
-    def _generate_setup_py(self):
-        """Generate a basic setup.py listing the project's requirements."""
-        setup_path = self.project_root / 'setup.py'
-        if setup_path.exists():
-            return
-
-        requirements = "".join(f"        {req!r},\n" for req in self.requirements)
-        src = self.project_root / 'src'
-        if src.is_dir():
-            # src layout: packages and top-level modules live in src/.
-            modules = sorted(p.stem for p in src.glob('*.py') if p.stem.isidentifier())
-            layout = '    package_dir={"": "src"},\n    packages=find_packages("src"),\n'
-            if modules:
-                layout += f"    py_modules={modules!r},\n"
-        else:
-            layout = '    packages=find_packages(),\n'
-        content = f'''"""Setup script for {self.project_name}. Install with: pip install -e ."""
-
-from setuptools import setup, find_packages
-
-setup(
-    name={self.project_name!r},
-    version="1.0.0",
-    description="Auto-generated setup for restructured project",
-{layout}    python_requires=">=3.9",
-    install_requires=[
-{requirements}    ],
-)
-'''
-        setup_path.write_text(content, encoding='utf-8')
-        print("Created: setup.py")
-
 # -----------------------------------------------------------------------------
 # 3. AI-Powered Documentation Agent
 # -----------------------------------------------------------------------------
@@ -335,10 +303,18 @@ class DocumentationAgent:
         self.phase1_metadata = phase1_metadata
         self.project_name = project_name
         self.offline = offline
+        self.prose: DocsProse | None = None
+
+    LINKS = (("MIGRATION.md", "where every moved file went, and the new import names"),
+             ("AGENTS.md", "layout, commands and conventions for contributors and AI assistants"),
+             (".env.example", "the environment variables the code reads"),
+             (".github/workflows/ci.yml", "continuous integration: lint, import contracts, tests"))
 
     def context(self) -> DocsContext:
-        return build_context(self.project_root, self.analysis, self.phase1_metadata, self.project_name,
-                             self._run_instructions(), self._generate_tree_structure())
+        ctx = build_context(self.project_root, self.analysis, self.phase1_metadata, self.project_name,
+                            self._run_instructions(), self._generate_tree_structure())
+        ctx.links = [(name, what) for name, what in self.LINKS if (self.project_root / name).exists()]
+        return ctx
 
     def generate_documentation(self):
         print("📝 Generating README and workflow documentation...")
@@ -350,14 +326,16 @@ class DocumentationAgent:
                                      expected_output=DOCS_EXPECTED_OUTPUT, step="Documentation").parsed
             except ProviderError as e:
                 print(f"ℹ️ {e} Writing the documentation from templates.")
+        self.prose = prose
         self._write_readme(render_readme(ctx, prose))
         self._write_workflow_doc(render_workflow(ctx, prose))
         print("✅ Documentation generated" + (" (with AI prose)." if prose else " (from templates)."))
 
     def _run_instructions(self) -> str:
         commands = []
-        if (self.project_root / 'src').is_dir():
-            commands.append("pip install -e .        # once: makes the packages in src/ importable")
+        if (self.project_root / 'pyproject.toml').exists() or (self.project_root / 'setup.py').exists():
+            what = "the packages in src/ importable" if (self.project_root / 'src').is_dir() else "the project importable"
+            commands.append(f"pip install -e .        # once: installs dependencies and makes {what}")
         for entry in self.analysis['entry_points'][:5]:
             module = module_name_for(entry)
             commands.append(f"python -m {module}" if module else f"python {entry}")
@@ -460,8 +438,10 @@ class SmokeTestSuite:
 
     def _test_required_files(self) -> list[str]:
         """Test that required files exist."""
-        return [f"Missing required file: {name}" for name in ('README.md', 'requirements.txt')
-                if not (self.project_root / name).exists()]
+        issues = [] if (self.project_root / 'README.md').exists() else ["Missing required file: README.md"]
+        if not any((self.project_root / name).exists() for name in ('requirements.txt', 'pyproject.toml', 'setup.py')):
+            issues.append("Missing a dependency file (requirements.txt or pyproject.toml)")
+        return issues
 
 # -----------------------------------------------------------------------------
 # 5. Main Phase 3 Execution
@@ -482,7 +462,9 @@ def _read_requirements(project_root: Path) -> list[str]:
 
 
 def execute_phase3(work_dir: Path, output_root: Path, run_entry_points: bool = False,
-                   issues_out: list[str] | None = None, offline: bool = False) -> bool:
+                   issues_out: list[str] | None = None, offline: bool = False,
+                   generation: GenerationContext | None = None, generate: GenerateOptions | None = None,
+                   generated_out: list[dict] | None = None) -> bool:
     """
     Executes the core logic of Phase 3 on the restructured project in output_root.
     Returns True if documentation was generated; smoke-test issues are printed and
@@ -518,11 +500,21 @@ def execute_phase3(work_dir: Path, output_root: Path, run_entry_points: bool = F
     print(f"   - {len(analysis['entry_points'])} entry points found")
     print(f"   - {analysis['total_classes']} classes, {analysis['total_functions']} functions")
 
-    # Step 2: Generate missing files
+    # Step 2: Generate missing files: packages, .gitignore, then the templated project
+    # files (pyproject.toml, CI, pre-commit, .env.example, AGENTS.md, MIGRATION.md, tests)
     MissingFileGenerator(output_root, analysis, project_name, _read_requirements(output_root)).generate_missing_files()
+    context = generation or GenerationContext(project_name=project_name)
+    if not context.project_name:
+        context.project_name = project_name
+    generated, _ = generate_project_files(output_root, context, generate)
+    if generated_out is not None:
+        generated_out.extend(generated)
 
     # Step 3: Generate comprehensive documentation
-    DocumentationAgent(output_root, analysis, phase1_metadata, project_name, offline).generate_documentation()
+    docs = DocumentationAgent(output_root, analysis, phase1_metadata, project_name, offline)
+    docs.generate_documentation()
+    if any(g["path"] == "pyproject.toml" and g["status"] == "created" for g in generated):
+        fill_description(output_root, docs.prose.description if docs.prose else None)
 
     # Step 4: Run smoke tests
     success, issues = SmokeTestSuite(output_root, analysis, run_entry_points).run_smoke_tests()

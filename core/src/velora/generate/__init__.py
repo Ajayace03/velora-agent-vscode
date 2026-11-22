@@ -1,0 +1,234 @@
+"""Stage 11, Generate: project files from templates (no AI).
+
+pyproject.toml (PEP 621, ruff, pytest and import-linter config), a GitHub Actions CI
+workflow, a pre-commit config, .env.example, AGENTS.md, a smoke-test skeleton and
+MIGRATION.md. Existing files are never overwritten: each one is reported as created,
+kept (already there) or skipped (turned off or not applicable).
+"""
+from __future__ import annotations
+
+import re
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from velora.analysis import analyze_project
+from velora.generate import templates
+from velora.generate.deps import Dependencies, detect_dependencies, read_requirements
+from velora.generate.facts import ProjectFacts, build_facts, python_version
+
+__all__ = ["GenerateOptions", "GenerationContext", "generate_project_files", "detect_dependencies",
+           "ci_checks_for", "fill_description"]
+
+
+@dataclass
+class GenerateOptions:
+    pyproject: bool = True
+    import_contract: bool = True     # import-linter layers in pyproject.toml
+    ci: bool = True                  # .github/workflows/ci.yml
+    pre_commit: bool = True
+    env_example: bool = True
+    agents_md: bool = True
+    test_skeleton: bool = True
+    migration: bool = True
+
+    _KEYS = {"pyproject": "pyproject", "importContract": "import_contract", "ci": "ci", "preCommit": "pre_commit",
+             "envExample": "env_example", "agentsMd": "agents_md", "testSkeleton": "test_skeleton",
+             "migration": "migration"}
+
+    @classmethod
+    def from_dict(cls, data: dict | None) -> "GenerateOptions":
+        data = data or {}
+        unknown = set(data) - set(cls._KEYS) - set(cls._KEYS.values())
+        if unknown:
+            raise ValueError(f"unknown generate option(s): {', '.join(sorted(unknown))}")
+        values = {}
+        for key, attr in cls._KEYS.items():
+            for name in (key, attr):
+                if name in data:
+                    values[attr] = bool(data[name])
+        return cls(**values)
+
+    def as_dict(self) -> dict:
+        return {key: getattr(self, attr) for key, attr in self._KEYS.items()}
+
+
+@dataclass
+class GenerationContext:
+    """What the run knows besides the files on disk."""
+    project_name: str
+    persona: str = "Developer"
+    original_root: Path | None = None
+    project_python: str | None = None        # the project's interpreter (versions, Python version)
+    file_mapping: dict = field(default_factory=dict)
+    module_mapping: dict = field(default_factory=dict)
+    reasons: dict = field(default_factory=dict)
+    data_paths: list[str] = field(default_factory=list)
+    mode: str | None = None
+    branch: str | None = None
+    original_branch: str | None = None
+
+
+def distribution_name(name: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-._")
+    return re.sub(r"[-_.]+", "-", cleaned).lower() or "project"
+
+
+def _has_packaging(root: Path) -> str | None:
+    for name in ("pyproject.toml", "setup.py", "setup.cfg"):
+        if (root / name).exists():
+            return name
+    return None
+
+
+def _workflows(root: Path) -> list[Path]:
+    folder = root / ".github" / "workflows"
+    return sorted(folder.glob("*.y*ml")) if folder.is_dir() else []
+
+
+def _record(results: list[dict], path: str, status: str, detail: str = "") -> None:
+    results.append({"path": path, "status": status, "detail": detail})
+    icon = {"created": "✅ Created", "kept": "👉 Kept", "skipped": "ℹ️ Skipped"}[status]
+    print(f"{icon}: {path}" + (f" ({detail})" if detail else ""))
+
+
+def _write(root: Path, rel: str, text: str, results: list[dict]) -> None:
+    target = root / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding="utf-8", newline="\n")
+    _record(results, rel, "created")
+
+
+def ci_checks_for(facts: ProjectFacts, contract: bool) -> list[templates.Check]:
+    return templates.ci_checks(facts, contract)
+
+
+def _importable_packages(facts: ProjectFacts, root: Path) -> list[str]:
+    """Packages (and subpackages) whose __init__ imports nothing outside the project,
+    so a smoke test of them passes without the project's dependencies."""
+    base = root / facts.code_root if facts.code_root else root
+    internal = set(facts.packages) | set(facts.modules)
+    names = []
+    for package in facts.packages:
+        for name in [package] + facts.subpackages.get(package, []):
+            init = base.joinpath(*name.split(".")) / "__init__.py"
+            try:
+                text = init.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            tops = re.findall(r"^\s*(?:from\s+([\w.]+)\s+import|import\s+([\w.]+))", text, flags=re.M)
+            modules = {(a or b).split(".")[0] for a, b in tops if (a or b) and not (a or b).startswith(".")}
+            if all(m in internal or m in sys.stdlib_module_names for m in modules):
+                names.append(name)
+    return names
+
+
+def generate_project_files(root: Path, context: GenerationContext,
+                           options: GenerateOptions | None = None) -> tuple[list[dict], ProjectFacts]:
+    """Writes the generated files into `root` (the restructured project)."""
+    options = options or GenerateOptions()
+    root = Path(root)
+    print("🧩 Generating project files (templates, no AI)...")
+    analysis = analyze_project(root)
+    python = context.project_python
+    deps = detect_dependencies(analysis, python)
+    facts = build_facts(root, analysis, distribution_name(context.project_name), deps,
+                        python_version(python), context.file_mapping, context.reasons)
+    results: list[dict] = []
+    requirements = (root / "requirements.txt").exists()
+
+    # pyproject.toml
+    packaging = _has_packaging(root)
+    contract = False
+    if not options.pyproject:
+        _record(results, "pyproject.toml", "skipped", "turned off")
+    elif packaging:
+        _record(results, "pyproject.toml", "kept" if packaging == "pyproject.toml" else "skipped",
+                "already there" if packaging == "pyproject.toml" else f"the project is packaged with {packaging}")
+    else:
+        contract = options.import_contract and bool(facts.layers)
+        dependencies = read_requirements(root / "requirements.txt") if requirements else deps.runtime
+        _write(root, "pyproject.toml", templates.pyproject(facts, dependencies, contract), results)
+    installable = _has_packaging(root) is not None
+
+    # Smoke-test skeleton (before CI, which runs pytest when there are tests)
+    if not options.test_skeleton:
+        _record(results, "tests/test_smoke.py", "skipped", "turned off")
+    elif facts.test_files:
+        _record(results, "tests/test_smoke.py", "skipped", "the project has tests")
+    elif not (packages := _importable_packages(facts, root)):
+        _record(results, "tests/test_smoke.py", "skipped", "no packages to import")
+    else:
+        _write(root, "tests/test_smoke.py", templates.test_skeleton(packages), results)
+        facts.test_files = ["tests/test_smoke.py"]
+
+    checks = templates.ci_checks(facts, contract)
+
+    # CI workflow
+    if not options.ci:
+        _record(results, ".github/workflows/ci.yml", "skipped", "turned off")
+    elif existing := _workflows(root):
+        _record(results, existing[0].relative_to(root).as_posix(), "kept", "the project already has CI")
+    else:
+        _write(root, ".github/workflows/ci.yml",
+               templates.ci_workflow(facts, checks, requirements, installable), results)
+
+    # pre-commit
+    if not options.pre_commit:
+        _record(results, ".pre-commit-config.yaml", "skipped", "turned off")
+    elif (root / ".pre-commit-config.yaml").exists():
+        _record(results, ".pre-commit-config.yaml", "kept", "already there")
+    else:
+        _write(root, ".pre-commit-config.yaml", templates.pre_commit_config(), results)
+
+    # .env.example
+    existing_env = next((n for n in (".env.example", ".env.sample", ".env.template") if (root / n).exists()), None)
+    if not options.env_example:
+        _record(results, ".env.example", "skipped", "turned off")
+    elif existing_env:
+        _record(results, existing_env, "kept", "already there")
+    elif not facts.env_vars:
+        _record(results, ".env.example", "skipped", "the code reads no environment variables")
+    else:
+        _write(root, ".env.example", templates.env_example(facts), results)
+
+    # MIGRATION.md (before AGENTS.md, which links to it)
+    moved = any(a != b for a, b in context.file_mapping.items())
+    migration = root / "MIGRATION.md"
+    if not options.migration:
+        _record(results, "MIGRATION.md", "skipped", "turned off")
+    elif not moved:
+        _record(results, "MIGRATION.md", "skipped", "no files moved")
+    elif migration.exists() and templates.GENERATED_MARK not in migration.read_text(encoding="utf-8", errors="replace"):
+        _record(results, "MIGRATION.md", "kept", "already there (not written by Velora)")
+    else:
+        _write(root, "MIGRATION.md", templates.migration_md(
+            facts, context.file_mapping, context.module_mapping, context.data_paths, context.persona,
+            context.mode, context.branch, context.original_branch), results)
+
+    # AGENTS.md
+    if not options.agents_md:
+        _record(results, "AGENTS.md", "skipped", "turned off")
+    elif (root / "AGENTS.md").exists():
+        _record(results, "AGENTS.md", "kept", "already there")
+    else:
+        _write(root, "AGENTS.md", templates.agents_md(facts, requirements, installable, checks), results)
+    return results, facts
+
+
+def fill_description(root: Path, description: str | None) -> None:
+    """Replaces the placeholder description in a generated pyproject.toml with the
+    docs' one-line description (when there is one)."""
+    path = Path(root) / "pyproject.toml"
+    if not description or not path.exists():
+        return
+    text = path.read_text(encoding="utf-8")
+    placeholder = f"description = {templates._q(templates.DESCRIPTION_PLACEHOLDER)}"
+    if placeholder in text:
+        first = re.split(r"(?<=[.!?])\s", description.strip(), maxsplit=1)[0][:200]
+        path.write_text(text.replace(placeholder, f"description = {templates._q(first)}"), encoding="utf-8",
+                        newline="\n")
+
+
+def requirements_text(deps: Dependencies) -> str:
+    return "".join(f"{line}\n" for line in deps.runtime)

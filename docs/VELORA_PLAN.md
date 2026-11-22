@@ -499,7 +499,7 @@ Distributed on PyPI as `velora-agent` (name to be checked). Lets teams use Velor
 | `mcp` | MCP server | Official Python SDK |
 | `basedpyright` | Unresolved-import verification | pip-installable, CI-friendly |
 | `ruff` | Import lint + generated config | Fast, single binary |
-| `pipreqs` | requirements from imports | Existing; fallback to original file |
+| ~~`pipreqs`~~ | requirements from imports | **Replaced in M5** by local detection (`generate/deps.py`): notebooks included, versions from the project's own environment, and Velora's environment shrinks from 85 to 34 packages |
 | `uv` (optional, detected) | Fast env + lockfile generation | Also bootstraps Python when missing |
 | `import-linter` | Only referenced in generated contracts | Keeps structure enforced |
 

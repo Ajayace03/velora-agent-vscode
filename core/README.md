@@ -23,6 +23,8 @@ The restructured project is written to `<project>/structured_project`; the origi
 
 Every apply is verified against the original project: only problems the restructure introduced count, and broken imports are repaired automatically. `--import-smoke` and `--run-tests` add checks that run the project's code (on a scratch copy, with the project's `.venv`/`venv`/`env` Python or `--project-python`); `--type-checker off` skips pyright/basedpyright.
 
+It also generates `pyproject.toml`, a CI workflow, a pre-commit config, `.env.example`, `AGENTS.md`, `MIGRATION.md` and a smoke test from templates (never overwriting existing files); `--no-generate KIND` turns one off (`pyproject`, `importContract`, `ci`, `preCommit`, `envExample`, `agentsMd`, `testSkeleton`, `migration`).
+
 ## Development
 
 ```bash
@@ -48,6 +50,7 @@ uv pip compile pyproject.toml --universal --python-version 3.11 --generate-hashe
 | `gitops.py` | Git helpers for git-branch mode, limited to the project folder |
 | `verify/` | Checks run on the original (baseline) and the result: built-in syntax/imports/names, ruff, pyright, opt-in import smoke test and pytest; only new findings count |
 | `repair.py` | Fixes imports the restructure broke: local lookups first, then one AI call choosing between candidates |
+| `generate/` | Project files from templates (pyproject, CI, pre-commit, .env.example, AGENTS.md, MIGRATION.md, smoke test) and local dependency detection |
 | `verification.py` | Baseline, verify, repair and report, used by `apply_plan` and `velora verify` |
 | `discovery.py` / `restructure.py` / `documentation.py` | Phases 1–3 |
 | `scan.py` | Finds files (respecting `.gitignore`) and classifies each by kind |

@@ -26,6 +26,8 @@ from velora import gitops
 from velora.restructure import (
     OUTPUT_MARKER, apply_phase2, plan_phase2, prepare_output_folder, validate_file_mapping,
 )
+from velora.generate import GenerateOptions, GenerationContext
+from velora.rewrite import build_module_mapping
 from velora.verification import baseline as verify_baseline, print_report, verify_result
 from velora.verify import CheckRun, VerifyOptions, find_project_python
 
@@ -217,7 +219,8 @@ def _save_originals(project_root: Path, originals: Path, mode: str, old_paths: l
 
 def apply_plan(work_dir: Path, plan_id: str, emit: Emit, file_mapping: dict | None = None,
                mode: str = "copy", run_entry_points: bool | None = None,
-               verify: VerifyOptions | dict | None = None) -> dict:
+               verify: VerifyOptions | dict | None = None,
+               generate: GenerateOptions | dict | None = None) -> dict:
     """Applies a saved plan, optionally with the user's edited file mapping.
 
     copy: writes a fresh <project>/structured_project; the project is untouched.
@@ -238,6 +241,7 @@ def apply_plan(work_dir: Path, plan_id: str, emit: Emit, file_mapping: dict | No
     if run_entry_points is None:
         run_entry_points = options.run_entry_points
     verify_options = verify if isinstance(verify, VerifyOptions) else VerifyOptions.from_dict(verify)
+    generate_options = generate if isinstance(generate, GenerateOptions) else GenerateOptions.from_dict(generate)
 
     if file_mapping is not None:  # the user edited the plan: check it again
         clean, notes = validate_file_mapping(file_mapping, list(record["plan"]["file_mapping"]), target_root)
@@ -259,6 +263,7 @@ def apply_plan(work_dir: Path, plan_id: str, emit: Emit, file_mapping: dict | No
     applied: dict = {}
     issues: list[str] = []
     verification: dict = {}
+    generated: list[dict] = []
 
     if mode == "git":
         state = gitops.git_state(project_root)
@@ -288,8 +293,15 @@ def apply_plan(work_dir: Path, plan_id: str, emit: Emit, file_mapping: dict | No
         return True
 
     def docs_step() -> bool:
+        context = GenerationContext(
+            project_name="", persona=info["persona"], original_root=project_root,
+            project_python=None if python_source.startswith("Velora") else python,
+            file_mapping=plan["file_mapping"], module_mapping=build_module_mapping(plan["file_mapping"]),
+            reasons=plan.get("placement_reasons", {}), data_paths=applied.get("dataPaths", []),
+            mode=mode, branch=run.get("branch"), original_branch=run.get("originalBranch"))
         return execute_phase3(work_dir, target_root, run_entry_points=run_entry_points,
-                              issues_out=issues, offline=options.offline)
+                              issues_out=issues, offline=options.offline, generation=context,
+                              generate=generate_options, generated_out=generated)
 
     def verify_step() -> None:
         if before_runs is None:
@@ -396,6 +408,7 @@ def apply_plan(work_dir: Path, plan_id: str, emit: Emit, file_mapping: dict | No
         "budget": {"limit": record.get("limit"), "estimated": record.get("estimate", {}).get("total", 0),
                    "used": usage.get("totalTokens", 0), "skipped": skipped},
         "verification": verification,
+        "generated": generated,
     }
 
 
@@ -500,11 +513,12 @@ def undo_run(work_dir: Path, run_id: str | None = None) -> dict:
 
 
 def run_pipeline(options: RunOptions, emit: Emit, mode: str = "copy",
-                 verify: VerifyOptions | dict | None = None) -> dict:
+                 verify: VerifyOptions | dict | None = None,
+                 generate: GenerateOptions | dict | None = None) -> dict:
     """Plan and apply in one go (CLI `velora run`, RPC `run`)."""
     plan = create_plan(options, emit)
     _, work_dir, _ = _locations(options)
-    return apply_plan(work_dir, plan["planId"], emit, mode=mode, verify=verify)
+    return apply_plan(work_dir, plan["planId"], emit, mode=mode, verify=verify, generate=generate)
 
 
 def work_dir_for(project_path: str | None, work_dir: str | None) -> Path:

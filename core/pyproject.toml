@@ -19,7 +19,6 @@ classifiers = [
 dependencies = [
     "google-genai>=3.6.1,<4",
     "libcst>=1.9,<2",
-    "pipreqs>=0.5,<0.6",
     "pydantic>=2.14,<3",
     "pathspec>=0.12",
     "networkx>=3.4",

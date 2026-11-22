@@ -31,6 +31,7 @@ from velora import __version__, llm
 from velora.common import PERSONAS, resolve_locations
 from velora.estimate import estimate_run
 from velora.gitops import GitError
+from velora.generate import GenerateOptions
 from velora.verify import VerifyOptions
 from velora.pipeline import (
     PipelineError, RunOptions, apply_plan, create_plan, list_runs, run_pipeline, split_list, undo_run,
@@ -137,7 +138,8 @@ class RpcServer:
         return create_plan(self._options(params), self._emit)
 
     def _apply(self, params: dict) -> dict:
-        self._check(params, {"planId", "projectPath", "workDir", "fileMapping", "mode", "runEntryPoints", "verify"})
+        self._check(params, {"planId", "projectPath", "workDir", "fileMapping", "mode", "runEntryPoints", "verify",
+                             "generate"})
         mapping = params.get("fileMapping")
         if mapping is not None and not (isinstance(mapping, dict)
                                         and all(isinstance(k, str) and isinstance(v, str) for k, v in mapping.items())):
@@ -145,7 +147,16 @@ class RpcServer:
         return apply_plan(work_dir_for(params.get("projectPath"), params.get("workDir")), str(params.get("planId", "")),
                           self._emit, file_mapping=mapping, mode=params.get("mode", "copy"),
                           run_entry_points=params.get("runEntryPoints"),
-                          verify=self._verify_options(params.get("verify")))
+                          verify=self._verify_options(params.get("verify")),
+                          generate=self._generate_options(params.get("generate")))
+
+    @staticmethod
+    def _generate_options(value) -> GenerateOptions | None:
+        if value is None:
+            return None
+        if not isinstance(value, dict):
+            raise ValueError("generate must be an object")
+        return GenerateOptions.from_dict(value)
 
     @staticmethod
     def _verify_options(value) -> VerifyOptions | None:

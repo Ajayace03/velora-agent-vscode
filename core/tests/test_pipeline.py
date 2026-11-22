@@ -217,9 +217,7 @@ class EndToEndTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def run_phase2(self):
-        failing_pipreqs = mock.Mock(side_effect=subprocess.CalledProcessError(1, "pipreqs", stderr="offline"))
-        with mock.patch.object(p2, "generate_ai_structure", return_value=json.loads(json.dumps(self.PLAN))), \
-                mock.patch.object(p2.subprocess, "run", failing_pipreqs):
+        with mock.patch.object(p2, "generate_ai_structure", return_value=json.loads(json.dumps(self.PLAN))):
             return p2.execute_phase2(self.work, self.out, auto_confirm=True)
 
     def test_phase2_and_phase3(self):
@@ -253,8 +251,11 @@ class EndToEndTests(unittest.TestCase):
         init = (self.out / "src" / "core" / "__init__.py").read_text(encoding="utf-8")
         self.assertNotIn("import", init)
         self.assertFalse((self.out / "__init__.py").exists())
-        self.assertIn("'requests'", (self.out / "setup.py").read_text(encoding="utf-8"))
-        self.assertIn("name='messy'", (self.out / "setup.py").read_text(encoding="utf-8"))
+        pyproject = (self.out / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertFalse((self.out / "setup.py").exists())    # pyproject.toml replaces setup.py
+        self.assertIn('name = "messy"', pyproject)
+        self.assertIn('"requests",', pyproject)
+        self.assertIn('description = "AI-written description of the project."', pyproject)
 
     def test_rerun_replaces_previous_output(self):
         self.assertTrue(self.run_phase2())

@@ -89,6 +89,20 @@ def _add_verify_args(parser: argparse.ArgumentParser) -> None:
                         help="The project's Python for --import-smoke/--run-tests (default: .venv/venv/env).")
 
 
+GENERATED_KINDS = ("pyproject", "importContract", "ci", "preCommit", "envExample", "agentsMd", "testSkeleton",
+                   "migration")
+
+
+def _add_generate_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--no-generate", action="append", default=[], choices=GENERATED_KINDS, metavar="KIND",
+                        help="Do not generate this file (repeatable): " + ", ".join(GENERATED_KINDS) + ".")
+
+
+def _generate_options(args: argparse.Namespace):
+    from velora.generate import GenerateOptions
+    return GenerateOptions.from_dict({kind: False for kind in args.no_generate})
+
+
 def _verify_options(args: argparse.Namespace):
     from velora.verify import VerifyOptions
     return VerifyOptions(import_smoke=args.import_smoke, run_tests=args.run_tests, type_checker=args.type_checker,
@@ -114,6 +128,7 @@ def main(argv: list[str] | None = None) -> None:
                      help="copy: write <project>/structured_project (default).\n"
                           "git: restructure in place on a new branch and commit.")
     _add_verify_args(run)
+    _add_generate_args(run)
 
     plan = commands.add_parser("plan", help="Plan only (nothing is changed).", formatter_class=argparse.RawTextHelpFormatter)
     _add_plan_args(plan)
@@ -125,6 +140,7 @@ def main(argv: list[str] | None = None) -> None:
     apply.add_argument("--mapping-file", help="JSON file with an edited {old path: new path} mapping.")
     apply.add_argument("--run-entry-points", action="store_true", default=None)
     _add_verify_args(apply)
+    _add_generate_args(apply)
 
     verify = commands.add_parser("verify", help="Check the last run's result again (or --run-id).",
                                  formatter_class=argparse.RawTextHelpFormatter)
@@ -168,7 +184,8 @@ def main(argv: list[str] | None = None) -> None:
                                       pipeline.split_list(args.use_cases), [work_dir, output_root])))
     elif args.command == "run":
         sys.exit(_guarded(lambda: pipeline.run_pipeline(_options(args), _emit, mode=args.mode,
-                                                        verify=_verify_options(args))))
+                                                        verify=_verify_options(args),
+                                                        generate=_generate_options(args))))
     elif args.command == "plan":
         sys.exit(_guarded(lambda: pipeline.create_plan(_options(args), _emit)))
     elif args.command == "apply":
@@ -181,7 +198,7 @@ def main(argv: list[str] | None = None) -> None:
                     mapping = json.load(f)
             return pipeline.apply_plan(pipeline.work_dir_for(args.project_path, args.work_dir), args.plan_id, _emit,
                                        file_mapping=mapping, mode=args.mode, run_entry_points=args.run_entry_points,
-                                       verify=_verify_options(args))
+                                       verify=_verify_options(args), generate=_generate_options(args))
         sys.exit(_guarded(do_apply))
     elif args.command == "verify":
         code = _guarded(lambda: pipeline.verify_run(pipeline.work_dir_for(args.project_path, args.work_dir),

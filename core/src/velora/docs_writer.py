@@ -60,6 +60,7 @@ class DocsContext:
     has_tests: bool
     tree: str
     modules: list[dict]            # {path, role, doc, symbols}
+    links: list[tuple[str, str]] = field(default_factory=list)   # (file, what it is) for "More"
 
 
 def _requirements(project_root: Path) -> list[str]:
@@ -189,7 +190,10 @@ def render_readme(ctx: DocsContext, prose: DocsProse | None) -> str:
     ]
     if ctx.has_tests:
         parts += ["## Tests", "", "```bash", "pip install pytest", "pytest", "```", ""]
-    parts += ["## More", "", "See [PROJECT_WORKFLOW.md](PROJECT_WORKFLOW.md) for how the code fits together.", "",
+    parts += ["## More", "", "See [PROJECT_WORKFLOW.md](PROJECT_WORKFLOW.md) for how the code fits together.", ""]
+    if ctx.links:
+        parts += [f"- [{name}]({name}): {what}" for name, what in ctx.links] + [""]
+    parts += [
               "---", "", "*Restructured and documented by Velora.*", ""]
     return "\n".join(parts)
 
