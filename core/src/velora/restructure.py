@@ -18,9 +18,14 @@ from libcst.helpers import get_full_name_for_node
 from pydantic import BaseModel, Field
 
 from velora import llm
+from velora.analysis import analyze_project
+from velora.health import format_report as format_health
+from velora.health import health_report
+from velora.planner import data_path_warnings, offline_plan
 from velora.common import (
-    AGENT_VERSION, IGNORED_DIRS, PHASE1_METADATA_FILE, add_location_args,
-    iter_project_files, module_name_for, resolve_locations,
+    AGENT_VERSION, PHASE1_METADATA_FILE, add_location_args,
+    import_package_parts, iter_project_files, module_name_for, module_names_for_existing,
+    resolve_locations,
 )
 
 
@@ -69,13 +74,22 @@ def discover_and_categorize_files(root: Path, extra_ignored=()):
 # 2. LibCST Code Refactoring Engine (CRITICAL COMPONENT)
 # -----------------------------------------------------------------------------
 def build_module_mapping(file_mapping: dict) -> dict:
-    """Map each internal module's old dotted name to its new dotted name."""
-    modules = {}
+    """Map each internal module's old dotted name(s) to its new dotted name.
+
+    New names follow the src layout (src/pkg/mod.py -> pkg.mod). Old modules under
+    src/ are reachable by both `src.pkg.mod` and `pkg.mod`; a name that belongs to
+    another module exactly (e.g. a root-level module) takes precedence.
+    """
+    exact, alternates = {}, {}
     for src, dst in file_mapping.items():
-        old, new = module_name_for(src), module_name_for(dst)
-        if old and new:
-            modules[old] = new
-    return modules
+        new = module_name_for(dst)
+        names = module_names_for_existing(src)
+        if not new or not names:
+            continue
+        exact[names[0]] = new
+        for alt in names[1:]:
+            alternates.setdefault(alt, new)
+    return {**alternates, **exact}
 
 
 def _dotted_node(name: str):
@@ -103,7 +117,8 @@ class ImportRefactorTransformer(cst.CSTTransformer):
         self.module_mapping = module_mapping
         # The package containing a file is its directory (also true for __init__.py).
         self.old_package = current_file_rel_path.split("/")[:-1]
-        self.new_package = file_mapping[current_file_rel_path].split("/")[:-1]
+        # New imports are written in src-layout terms (src/ is not a package).
+        self.new_package = import_package_parts(file_mapping[current_file_rel_path])
         self.warnings = []
 
     def _absolute_candidates(self, name: str):
@@ -488,7 +503,8 @@ def prepare_output_folder(output_root: Path, project_root: Path) -> bool:
     return True
 
 
-def execute_phase2(work_dir: Path, output_root: Path, auto_confirm: bool = False) -> bool:
+def execute_phase2(work_dir: Path, output_root: Path, auto_confirm: bool = False,
+                   offline: bool = False, result_out: dict | None = None) -> bool:
     """
     Executes the core logic of Phase 2.
     Reads Phase 1's metadata from work_dir and writes the restructured project to
@@ -497,9 +513,12 @@ def execute_phase2(work_dir: Path, output_root: Path, auto_confirm: bool = False
     Args:
         auto_confirm (bool): If True, bypasses the user confirmation prompt
                              and proceeds with the refactoring.
+        offline (bool): Plan with persona rules and import-graph grouping; no AI calls.
+        result_out (dict): Receives the health score before restructuring, plan
+                           warnings, gitignored files and names for later checks.
     """
-    if not llm.is_configured():
-        print("❌ No AI model is configured. Set a Google API key.")
+    if not offline and not llm.is_configured():
+        print("❌ No AI model is configured. Set a Google API key, or run in offline mode.")
         return False
 
     work_dir = Path(work_dir)
@@ -517,20 +536,43 @@ def execute_phase2(work_dir: Path, output_root: Path, auto_confirm: bool = False
         print(f"❌ Failed to read or parse Phase 1 metadata: {e}")
         return False
 
-    print(f"🤖 AI Refactoring Engine v{AGENT_VERSION}")
+    print(f"🤖 Velora Refactoring Engine v{AGENT_VERSION} ({'offline' if offline else 'AI'} planning)")
     print(f"Loaded Phase 1 metadata for '{persona}' on project: {project_root}")
 
-    print("\nStep 1: Discovering and categorizing all project files...")
+    print("\nStep 1: Scanning and analyzing the project (locally)...")
     ignored = [work_dir, output_root]
-    file_categories = discover_and_categorize_files(project_root, ignored)
-    if not any(file_categories.values()):
+    analysis = analyze_project(project_root, ignored)
+    inventory = analysis.inventory
+    if not inventory.files:
         print("❌ No files found in the project root to refactor.")
         return False
+    before = health_report(analysis)
+    print(f"   {len(inventory.files)} files, {len(analysis.modules)} Python modules, "
+          f"frameworks: {', '.join(analysis.frameworks) or 'none'}")
+    if inventory.gitignored:
+        print(f"   {len(inventory.gitignored)} file(s) matched by .gitignore are not restructured "
+              f"(e.g. {', '.join(inventory.gitignored[:3])}).")
+    print("   " + format_health(before).replace("\n", "\n   "))
+    if result_out is not None:
+        result_out.update({
+            "health_before": before,
+            "gitignored": len(inventory.gitignored),
+            "internal_names": sorted({n.split(".")[0] for p in analysis.modules
+                                      for n in module_names_for_existing(p)}),
+        })
 
-    print("\nStep 2: Asking AI architect for a new project structure...")
-    ai_plan = generate_ai_structure(file_categories, persona)
-    if not ai_plan:
-        return False
+    if offline:
+        print("\nStep 2: Planning the new structure with persona rules and import-graph grouping...")
+        plan = offline_plan(analysis, persona, project_root)
+        ai_plan = plan.as_dict()
+        for group in plan.groups:
+            print(f"   group {group.id} '{group.label}': {', '.join(group.names)}")
+    else:
+        print("\nStep 2: Asking AI architect for a new project structure...")
+        file_categories = discover_and_categorize_files(project_root, ignored)
+        ai_plan = generate_ai_structure(file_categories, persona)
+        if not ai_plan:
+            return False
 
     invalid_plan_file = work_dir / "phase2_invalid_plan.json"
     mapping = ai_plan.get("file_mapping")
@@ -539,9 +581,9 @@ def execute_phase2(work_dir: Path, output_root: Path, auto_confirm: bool = False
         print("❌ The AI plan has no usable file mapping.")
         invalid_plan_file.write_text(json.dumps(ai_plan, indent=2), encoding="utf-8")
         return False
-    print("✅ AI plan received.")
+    print("✅ Plan ready.")
 
-    discovered_files = [f for files in file_categories.values() for f in files]
+    discovered_files = inventory.paths()
     file_mapping, notes = validate_file_mapping(ai_plan["file_mapping"], discovered_files, output_root)
     for note in notes:
         print(f"⚠️ {note}")
@@ -550,6 +592,11 @@ def execute_phase2(work_dir: Path, output_root: Path, auto_confirm: bool = False
         invalid_plan_file.write_text(json.dumps(ai_plan, indent=2), encoding="utf-8")
         return False
     ai_plan["file_mapping"] = file_mapping
+    ai_plan["warnings"] = data_path_warnings(file_mapping, analysis)
+    for warning in ai_plan["warnings"]:
+        print(f"⚠️ {warning}")
+    if result_out is not None:
+        result_out["plan_warnings"] = ai_plan["warnings"]
 
     print("\nProposed File Structure Changes:")
     for src, dst in file_mapping.items():
@@ -565,16 +612,14 @@ def execute_phase2(work_dir: Path, output_root: Path, auto_confirm: bool = False
     if not prepare_output_folder(output_root, project_root):
         return False
 
+    # Copy only the files being restructured (not gitignored data, venvs, caches...).
     temp_project_copy = work_dir / "temp_project_for_refactor"
     if temp_project_copy.exists():
         shutil.rmtree(temp_project_copy)
-    skip = {p.resolve() for p in ignored}
-
-    def ignore(dirpath, names):
-        return [n for n in names
-                if (n in IGNORED_DIRS or n.endswith(".egg-info") or (Path(dirpath) / n).resolve() in skip)
-                and (Path(dirpath) / n).is_dir()]
-    shutil.copytree(project_root, temp_project_copy, ignore=ignore)
+    for rel in file_mapping:
+        target = temp_project_copy / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(project_root / rel, target)
     print(f"\nCreated temporary copy at '{temp_project_copy}' for safe refactoring.")
 
     print("\n--- Applying Changes ---")

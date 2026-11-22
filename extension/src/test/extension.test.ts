@@ -1,4 +1,5 @@
 import * as assert from 'assert';
+import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
@@ -144,6 +145,46 @@ suite('CoreClient (real core)', function () {
             assert.deepStrictEqual(await client.request('shutdown'), {});
         } finally {
             client.dispose();
+        }
+    });
+
+    test('runs a full offline restructure (no API key, no AI calls)', async function () {
+        if (!pythonPath) {
+            this.skip();
+        }
+        this.timeout(120000);
+        const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'velora-ext-'));
+        const project = path.join(tmp, 'homework');
+        fs.mkdirSync(project);
+        fs.writeFileSync(path.join(project, 'main.py'),
+            'import helpers\n\nif __name__ == "__main__":\n    print(helpers.greet())\n');
+        fs.writeFileSync(path.join(project, 'helpers.py'), 'def greet():\n    return "hi"\n');
+        fs.writeFileSync(path.join(project, 'scores.csv'), 'a,b\n1,2\n');
+
+        const progress: string[] = [];
+        // cwd outside `tmp`: Windows cannot delete a folder a running process is in.
+        const client = new CoreClient({
+            pythonPath: pythonPath!, corePath, cwd: os.tmpdir(), env: { GOOGLE_API_KEY: '' },
+            onNotification: (method, params) => { if (method === 'progress') { progress.push(String(params.status)); } },
+        });
+        try {
+            await client.request('initialize', {});
+            const result = await client.request<{ usage: { calls: number }; health: { before: number; after: number };
+                issues: string[]; offline: boolean; outputPath: string }>('run', {
+                projectPath: project, workDir: path.join(tmp, 'work'), persona: 'Student',
+                painPoints: 'messy', useCases: 'tidy', runEntryPoints: true, offline: true,
+            });
+            assert.strictEqual(result.offline, true);
+            assert.strictEqual(result.usage.calls, 0);
+            assert.deepStrictEqual(result.issues, []);
+            assert.ok(result.health.after >= result.health.before, JSON.stringify(result.health));
+            assert.ok(fs.existsSync(path.join(result.outputPath, 'src', 'main.py')));
+            assert.ok(fs.existsSync(path.join(result.outputPath, 'data', 'scores.csv')));
+            assert.strictEqual(progress[progress.length - 1], 'Complete');
+            await client.request('shutdown');
+        } finally {
+            client.dispose();
+            fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
         }
     });
 

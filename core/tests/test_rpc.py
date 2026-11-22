@@ -83,7 +83,7 @@ class RpcTests(unittest.TestCase):
             self.assertGreater(result["usage"]["calls"], 0)
             self.assertEqual(Path(result["outputPath"]), project / "structured_project")
             app = (project / "structured_project" / "src" / "app.py").read_text(encoding="utf-8")
-            self.assertIn("from src.lib import f", app)
+            self.assertIn("from lib import f", app)  # src layout: lib is top-level in src/
 
             methods = {n["method"] for n in self.session.notifications}
             self.assertEqual(methods, {"progress", "log"})

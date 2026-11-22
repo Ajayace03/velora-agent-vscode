@@ -4,7 +4,6 @@
 # Requires Python 3.11+ (the oldest version still receiving security updates).
 # AI calls live in velora.llm; this module has no model or SDK code.
 import hashlib
-import os
 import re
 import tempfile
 from collections.abc import Iterable, Iterator
@@ -34,26 +33,20 @@ def is_ignored_dir(name: str) -> bool:
     return name in IGNORED_DIRS or name.endswith(".egg-info")
 
 
-def iter_project_files(root: Path, extra_ignored: Iterable[Path] = ()) -> Iterator[Path]:
-    """Yields every file under root, skipping IGNORED_DIRS and any folder in extra_ignored."""
-    root = Path(root)
-    skip = {Path(p).resolve() for p in extra_ignored}
-    for dirpath, dirnames, filenames in os.walk(root):
-        current = Path(dirpath)
-        dirnames[:] = sorted(
-            d for d in dirnames
-            if not is_ignored_dir(d) and (current / d).resolve() not in skip
-        )
-        for filename in sorted(filenames):
-            yield current / filename
+def iter_project_files(root: Path, extra_ignored: Iterable[Path] = (),
+                       respect_gitignore: bool = True) -> Iterator[Path]:
+    """Yields every project file, skipping IGNORED_DIRS, folders in extra_ignored and
+    (by default) anything matched by the project's .gitignore files."""
+    from velora.scan import walk  # Local import: scan depends on this module.
+    return walk(root, extra_ignored, respect_gitignore)
 
 
-def module_name_for(rel_path: str) -> str | None:
-    """'src/pkg/mod.py' -> 'src.pkg.mod', 'src/pkg/__init__.py' -> 'src.pkg'.
+# Source roots: folders that hold packages but are not packages themselves ("src
+# layout"). A module at src/pkg/mod.py is imported as `pkg.mod`.
+SOURCE_ROOTS = ("src",)
 
-    Returns None for paths Python cannot import as a dotted module
-    (not a .py file, or a path part that is not a valid identifier).
-    """
+
+def _dotted_parts(rel_path: str) -> list[str] | None:
     if not rel_path.endswith(".py"):
         return None
     parts = rel_path[:-3].split("/")
@@ -61,7 +54,39 @@ def module_name_for(rel_path: str) -> str | None:
         parts = parts[:-1]
     if not parts or not all(part.isidentifier() for part in parts):
         return None
-    return ".".join(parts)
+    return parts
+
+
+def module_name_for(rel_path: str) -> str | None:
+    """'pkg/mod.py' -> 'pkg.mod', 'pkg/__init__.py' -> 'pkg', 'src/pkg/mod.py' -> 'pkg.mod'.
+
+    A leading source root (src/) is not part of the module name. Returns None for
+    paths Python cannot import as a dotted module (not a .py file, or a path part
+    that is not a valid identifier).
+    """
+    parts = _dotted_parts(rel_path)
+    if parts and len(parts) > 1 and parts[0] in SOURCE_ROOTS:
+        parts = parts[1:]
+    return ".".join(parts) if parts else None
+
+
+def module_names_for_existing(rel_path: str) -> list[str]:
+    """Every name an *existing* module may be imported by. Projects that put code in
+    src/ sometimes import it as `src.pkg.mod` (src as a package) and sometimes as
+    `pkg.mod` (src layout), so both are accepted when reading the original code."""
+    parts = _dotted_parts(rel_path)
+    if not parts:
+        return []
+    names = [".".join(parts)]
+    if len(parts) > 1 and parts[0] in SOURCE_ROOTS:
+        names.append(".".join(parts[1:]))
+    return names
+
+
+def import_package_parts(rel_path: str) -> list[str]:
+    """The package a file belongs to, as module-name parts (source root stripped)."""
+    parts = rel_path.split("/")[:-1]
+    return parts[1:] if parts and parts[0] in SOURCE_ROOTS else parts
 
 
 def strip_url_credentials(text: str) -> str:

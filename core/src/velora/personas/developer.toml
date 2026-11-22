@@ -1,0 +1,25 @@
+name = "Developer"
+summary = "Maintainable application layout: src/ package with sub-packages, tests/ and docs/."
+
+[layout]
+# Where loose modules go. {package} is the project's package name.
+code_root = "src/{package}"
+# Groups of related modules become sub-packages (src/<package>/<group>/).
+group_subpackages = true
+# Entry-point scripts: "group" (stay with their group), "scripts", "experiments", "code_root".
+entry_points = "group"
+# Existing packages (folders with __init__.py): "src" (move under src/) or "keep".
+existing_packages = "src"
+
+# Where each kind of file goes: a folder, "" for the project root, or "keep" for its current path.
+[folders]
+test = "tests"
+notebook = "notebooks"
+data = "data"
+model_artifact = "models"
+docs = "docs"
+asset = "assets"
+config = "keep"
+ci = "keep"
+root = ""
+other = "keep"

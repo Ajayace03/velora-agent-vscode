@@ -8,6 +8,7 @@
 import argparse
 import ast
 import json
+import os
 import re
 import subprocess
 import sys
@@ -15,7 +16,7 @@ from pathlib import Path
 
 from velora import llm
 from velora.common import (
-    AGENT_VERSION, PHASE1_METADATA_FILE, add_location_args, iter_project_files,
+    AGENT_VERSION, PHASE1_METADATA_FILE, SOURCE_ROOTS, add_location_args, iter_project_files,
     module_name_for, resolve_locations,
 )
 
@@ -250,6 +251,8 @@ class MissingFileGenerator:
             rel = folder.relative_to(self.project_root)
             if rel == Path('.') or rel.parts[0] == REPORT_DIR_NAME:
                 continue  # The project root itself is not a package.
+            if len(rel.parts) == 1 and rel.parts[0] in SOURCE_ROOTS:
+                continue  # src/ holds packages but is not one (src layout).
             if not all(part.isidentifier() for part in rel.parts):
                 continue  # Not importable anyway (e.g. 'my-scripts').
             init_path = folder / '__init__.py'
@@ -336,7 +339,16 @@ Thumbs.db
             return
 
         requirements = "".join(f"        {req!r},\n" for req in self.requirements)
-        content = f'''"""Setup script for {self.project_name}."""
+        src = self.project_root / 'src'
+        if src.is_dir():
+            # src layout: packages and top-level modules live in src/.
+            modules = sorted(p.stem for p in src.glob('*.py') if p.stem.isidentifier())
+            layout = '    package_dir={"": "src"},\n    packages=find_packages("src"),\n'
+            if modules:
+                layout += f"    py_modules={modules!r},\n"
+        else:
+            layout = '    packages=find_packages(),\n'
+        content = f'''"""Setup script for {self.project_name}. Install with: pip install -e ."""
 
 from setuptools import setup, find_packages
 
@@ -344,8 +356,7 @@ setup(
     name={self.project_name!r},
     version="1.0.0",
     description="Auto-generated setup for restructured project",
-    packages=find_packages(),
-    python_requires=">=3.9",
+{layout}    python_requires=">=3.9",
     install_requires=[
 {requirements}    ],
 )
@@ -357,22 +368,30 @@ setup(
 # 3. AI-Powered Documentation Agent
 # -----------------------------------------------------------------------------
 class DocumentationAgent:
-    def __init__(self, project_root: Path, analysis: dict, phase1_metadata: dict, project_name: str):
+    def __init__(self, project_root: Path, analysis: dict, phase1_metadata: dict, project_name: str,
+                 offline: bool = False):
         self.project_root = project_root
         self.analysis = analysis
         self.phase1_metadata = phase1_metadata
         self.project_name = project_name
+        self.offline = offline
         self.analysis_for_prompt = compact_analysis(analysis)
 
     def generate_documentation(self):
-        """Generate comprehensive project documentation."""
+        """Generate comprehensive project documentation (from templates when offline)."""
         print("📝 Generating professional README and documentation...")
-        self._write_readme(self._generate_readme())
-        self._write_workflow_doc(self._generate_workflow_doc())
+        if self.offline:
+            self._write_readme(self._fallback_readme())
+            self._write_workflow_doc(self._fallback_workflow())
+        else:
+            self._write_readme(self._generate_readme())
+            self._write_workflow_doc(self._generate_workflow_doc())
         print("✅ Documentation generated.")
 
     def _run_instructions(self) -> str:
         commands = []
+        if (self.project_root / 'src').is_dir():
+            commands.append("pip install -e .        # once: makes the packages in src/ importable")
         for entry in self.analysis['entry_points'][:5]:
             module = module_name_for(entry)
             commands.append(f"python -m {module}" if module else f"python {entry}")
@@ -569,14 +588,18 @@ class SmokeTestSuite:
         """Run each entry point for up to 10 seconds and report failures."""
         issues = []
         for entry_point in self.analysis['entry_points']:
-            # Phase 2 rewrites project imports relative to the project root
-            # (e.g. `from src.utils import x`), so run entry points as modules from
-            # the root (`python -m src.main`), the way users should run them too.
+            # Imports are rooted at the project folder and at src/ (src layout), so run
+            # entry points as modules from the root with src/ on the path — what
+            # `pip install -e .` gives users.
             module = module_name_for(entry_point)
             command = [sys.executable, '-m', module] if module else [sys.executable, str(self.project_root / entry_point)]
+            env = dict(os.environ)
+            src = self.project_root / 'src'
+            if src.is_dir():
+                env['PYTHONPATH'] = os.pathsep.join(filter(None, [str(src), env.get('PYTHONPATH', '')]))
             try:
                 result = subprocess.run(command, capture_output=True, text=True, timeout=10,
-                                        cwd=self.project_root, stdin=subprocess.DEVNULL)
+                                        cwd=self.project_root, stdin=subprocess.DEVNULL, env=env)
                 if result.returncode != 0:
                     last_error = (result.stderr.strip().splitlines() or [""])[-1]
                     issues.append(f"Entry point {entry_point} failed with return code {result.returncode}: {last_error}")
@@ -610,16 +633,17 @@ def _read_requirements(project_root: Path) -> list[str]:
 
 
 def execute_phase3(work_dir: Path, output_root: Path, run_entry_points: bool = False,
-                   issues_out: list[str] | None = None) -> bool:
+                   issues_out: list[str] | None = None, offline: bool = False) -> bool:
     """
     Executes the core logic of Phase 3 on the restructured project in output_root.
     Returns True if documentation was generated; smoke-test issues are printed and
-    appended to issues_out (they do not count as a failure).
+    appended to issues_out (they do not count as a failure). Offline, documentation
+    comes from templates.
     """
     print(f"🚀 Velora Phase 3: Documentation & Verification v{AGENT_VERSION}")
 
-    if not llm.is_configured():
-        print("❌ No AI model is configured. Set a Google API key.")
+    if not offline and not llm.is_configured():
+        print("❌ No AI model is configured. Set a Google API key, or run in offline mode.")
         return False
 
     output_root = Path(output_root)
@@ -649,7 +673,7 @@ def execute_phase3(work_dir: Path, output_root: Path, run_entry_points: bool = F
     MissingFileGenerator(output_root, analysis, project_name, _read_requirements(output_root)).generate_missing_files()
 
     # Step 3: Generate comprehensive documentation
-    DocumentationAgent(output_root, analysis, phase1_metadata, project_name).generate_documentation()
+    DocumentationAgent(output_root, analysis, phase1_metadata, project_name, offline).generate_documentation()
 
     # Step 4: Run smoke tests
     success, issues = SmokeTestSuite(output_root, analysis, run_entry_points).run_smoke_tests()

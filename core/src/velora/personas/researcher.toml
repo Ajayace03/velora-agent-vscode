@@ -1,0 +1,20 @@
+name = "Researcher"
+summary = "Experiment-centred layout: experiments/, shared code in src/, data/, results/, docs/."
+
+[layout]
+code_root = "src/{package}"
+group_subpackages = true
+entry_points = "experiments"
+existing_packages = "src"
+
+[folders]
+test = "tests"
+notebook = "notebooks"
+data = "data/raw"
+model_artifact = "results/models"
+docs = "docs"
+asset = "results/figures"
+config = "keep"
+ci = "keep"
+root = ""
+other = "keep"

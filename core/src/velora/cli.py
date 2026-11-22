@@ -14,11 +14,13 @@ def _cmd_run(args: argparse.Namespace) -> int:
     from velora import llm
     from velora.pipeline import EXIT_CODE_GENERAL_ERROR, PipelineError, RunOptions, run_pipeline
 
-    llm.configure_from_env(model=args.model)
+    if not args.offline:
+        llm.configure_from_env(model=args.model)
     options = RunOptions(
         project_path=args.project_path, persona=args.persona, pain_points=args.pain_points,
         use_cases=args.use_cases, success_metrics=args.success_metrics,
-        work_dir=args.work_dir, output_dir=args.output_dir, run_entry_points=args.run_entry_points)
+        work_dir=args.work_dir, output_dir=args.output_dir, run_entry_points=args.run_entry_points,
+        offline=args.offline)
 
     def emit(entry: dict) -> None:
         print(json.dumps(entry), flush=True)
@@ -45,10 +47,12 @@ def main(argv: list[str] | None = None) -> None:
                               formatter_class=argparse.RawTextHelpFormatter)
     add_location_args(run)
     run.add_argument("--persona", required=True, choices=PERSONAS, help="Your user persona.")
-    run.add_argument("--pain-points", required=True, help="Comma-separated problems, e.g. 'messy imports,no tests'.")
-    run.add_argument("--use-cases", required=True, help="Comma-separated goals, e.g. 'src layout,add docs'.")
+    run.add_argument("--pain-points", default="", help="Comma-separated problems, e.g. 'messy imports,no tests'.")
+    run.add_argument("--use-cases", default="", help="Comma-separated goals, e.g. 'src layout,add docs'.")
     run.add_argument("--success-metrics", default="A functional, easy-to-navigate project structure.")
     run.add_argument("--model", default=None, help="Gemini model ID (default: VELORA_MODEL or gemini-4-hydrogen).")
+    run.add_argument("--offline", action="store_true",
+                     help="No AI: plan with persona rules and import-graph grouping, template docs.")
     run.add_argument("--run-entry-points", action="store_true",
                      help="Run the restructured project's entry points as a smoke test.\nThis executes the project's code.")
 

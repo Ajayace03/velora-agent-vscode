@@ -4,7 +4,7 @@ One JSON message per line. stdout carries only protocol messages: anything the
 pipeline prints is forwarded as `log` notifications.
 
 Methods:      initialize {model?}            -> {name, version, python, protocolVersion, model}
-              run {projectPath, persona, ...} -> {outputPath, issues, usage}
+              run {projectPath, persona, ..., offline?} -> {outputPath, issues, usage, health, warnings, ...}
               shutdown                        -> {}
 Notifications: progress {phase, status, message}, log {message}
 """
@@ -59,7 +59,7 @@ class _LogWriter(io.TextIOBase):
 _RUN_PARAMS = {
     "projectPath": "project_path", "persona": "persona", "painPoints": "pain_points",
     "useCases": "use_cases", "successMetrics": "success_metrics", "workDir": "work_dir",
-    "outputDir": "output_dir", "runEntryPoints": "run_entry_points",
+    "outputDir": "output_dir", "runEntryPoints": "run_entry_points", "offline": "offline",
 }
 
 

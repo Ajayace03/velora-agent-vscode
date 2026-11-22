@@ -228,9 +228,9 @@ def parse_existing_dependencies(root: Path):
     return ["No common dependency file found."]
 
 
-def summarize_and_cluster_pain_points(pain_points):
-    """Uses an LLM to thematically group and name pain points."""
-    if len(pain_points) < 2:
+def summarize_and_cluster_pain_points(pain_points, offline: bool = False):
+    """Uses an LLM to thematically group and name pain points (skipped offline)."""
+    if len(pain_points) < 2 or offline:
         return {"General Issues": pain_points}
 
     # Built outside the f-string: backslashes inside f-string expressions are a
@@ -256,14 +256,16 @@ def summarize_and_cluster_pain_points(pain_points):
 # -----------------------------------------------------------------------------
 
 def execute_phase1(project_path: str, persona: str, pain_points: list, use_cases: list,
-                   success_metrics: str, work_dir: Path, output_root: Path | None = None) -> bool:
+                   success_metrics: str, work_dir: Path, output_root: Path | None = None,
+                   offline: bool = False) -> bool:
     """
     Executes the core logic of Phase 1 and writes its outputs into work_dir.
+    Offline, no AI calls are made (the summary comes from a template).
     Takes all inputs as parameters and does not use `input()` or `sys.exit()`.
     Returns True on success, False on failure.
     """
-    if not llm.is_configured():
-        print("❌ No AI model is configured. Set a Google API key.")
+    if not offline and not llm.is_configured():
+        print("❌ No AI model is configured. Set a Google API key, or run in offline mode.")
         return False
 
     project_root = Path(project_path).resolve()
@@ -280,7 +282,7 @@ def execute_phase1(project_path: str, persona: str, pain_points: list, use_cases
     metadata = {
         "project_root": str(project_root),
         "persona": persona,
-        "pain_points": summarize_and_cluster_pain_points(pain_points),
+        "pain_points": summarize_and_cluster_pain_points(pain_points, offline),
         "use_cases": use_cases,
         "success_metrics": success_metrics,
         "project_fingerprint": get_project_fingerprint(project_root, ignored),
@@ -304,7 +306,8 @@ def execute_phase1(project_path: str, persona: str, pain_points: list, use_cases
     print(json.dumps(metadata, indent=2))
 
     # --- Generate via AI with Dynamic Prompt ---
-    print("\n🧠 Asking AI Architect for an executive summary...")
+    if not offline:
+        print("\n🧠 Asking AI Architect for an executive summary...")
 
     # Only the git status and branch go to the AI, never the remote URL.
     git_summary = {k: v for k, v in metadata["git_info"].items() if k in ("status", "branch")}
@@ -328,11 +331,16 @@ The summary should:
 
     executive_summary = "AI generation failed. A structured project will be proposed based on the collected metadata."
     error_log = None
-    try:
-        executive_summary = llm.complete(prompt, thinking="low").text.strip()
-    except Exception as e:
-        error_log = str(e)
-        print(f"\n⚠️ AI summary generation failed: {e}")
+    if offline:
+        kinds = ", ".join(f"{n} {k}" for k, n in metadata["project_fingerprint"].items())
+        executive_summary = (f"Offline analysis for a {persona} ({kinds} files). The project will be "
+                             "restructured with Velora's persona rules and import-graph grouping; no AI was used.")
+    else:
+        try:
+            executive_summary = llm.complete(prompt, thinking="low").text.strip()
+        except Exception as e:
+            error_log = str(e)
+            print(f"\n⚠️ AI summary generation failed: {e}")
 
     # --- Save Outputs ---
     tpl = TEMPLATES.get(persona, FALLBACK_TEMPLATE)

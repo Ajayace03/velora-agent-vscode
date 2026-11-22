@@ -115,6 +115,8 @@ The restructured project is saved in a `structured_project/` folder inside your 
 
 ## Configuration
 
+> **No API key? Use offline mode.** Set **`velora.provider`** to `offline` and Velora restructures your project with no AI at all: persona rules and an analysis of how your modules import each other decide the layout, and documentation is generated from templates. It is free, private and works without internet. The steps below are only needed for AI mode.
+
 ### Step 1: Get Your Google API Key
 
 1. Visit [Google AI Studio](https://aistudio.google.com/apikey)
@@ -136,6 +138,7 @@ Search for **"Velora"** in Settings (`Ctrl+,`):
 
 | Setting | Description | Default |
 |---------|-------------|---------|
+| `velora.provider` | `gemini` (AI plans the structure and writes docs) or `offline` (no AI, no key) | `gemini` |
 | `velora.model` | The Gemini model Velora uses (dropdown with descriptions) | `gemini-4-hydrogen` |
 | `velora.customModel` | Any other Gemini model ID; overrides `velora.model` when set | *(empty)* |
 | `velora.pythonPath` | Python 3.11+ used to create Velora's environment. Leave empty to detect it automatically. | *(empty)* |
@@ -166,15 +169,18 @@ Settings from Velora 1.x (`ai-project-refactorer.*`) are moved to the new names 
 
 5. **Monitor progress** — Check the **"Velora AI Agent"** Output Channel (bottom panel → dropdown → select "Velora AI Agent") for detailed real-time logs.
 
-6. **Review the output** — Your restructured project will be in the `structured_project/` folder inside your workspace. When it finishes, Velora offers to reveal it or open it in a new window.
+6. **Review the output** — Your restructured project will be in the `structured_project/` folder inside your workspace. Velora reports the project's **health score before and after** (0–100, with the reason for every point lost) and offers to reveal the result or open it in a new window.
+
+Files matched by your `.gitignore` (often large data folders) are not copied; the output panel says how many were skipped. If your code opens data files by path (for example `pd.read_csv("sales.csv")`) and those files moved, Velora lists each one so you can update the path.
 
 ### Running the Restructured Project
 
-Velora rewrites imports between your modules relative to the project folder (for example `from src.core.utils import add`). Run entry points **from the `structured_project` folder as modules**:
+Velora uses the standard Python **src layout**: your code lives in `src/<package>/`, and imports between your modules are rewritten to match (for example `from my_project.data.loader import load`). Install the project once, then run entry points as modules from the `structured_project` folder:
 
 ```bash
 cd structured_project
-python -m src.main          # instead of: python src/main.py
+pip install -e .              # once; makes the packages in src/ importable
+python -m my_project.main     # instead of: python main.py
 ```
 
 The generated `README.md` lists the exact commands for your project.

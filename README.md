@@ -16,10 +16,11 @@ velora/
 │   ├── scripts/            # bundle-core.mjs: copies core/ into the extension before packaging
 │   └── package.json
 ├── core/                   # velora-agent: the Python core (Python 3.11+)
-│   ├── src/velora/         # cli, rpc (JSON-RPC server), pipeline, discovery/restructure/documentation, llm, providers/
+│   ├── src/velora/         # cli, rpc, pipeline, phases, scan/analysis/rules/grouping/planner/health, llm, providers/
 │   ├── tests/
 │   ├── pyproject.toml
 │   └── requirements.lock   # exact, hash-pinned dependencies used by the extension
+├── corpus/                 # Sample messy projects the tests restructure end to end
 └── docs/                   # Proposal and design notes
 ```
 

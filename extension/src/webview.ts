@@ -247,7 +247,11 @@ export function getWebviewContent(webview: vscode.Webview): string {
             const outcome = message.outcome;
             if (outcome.status === 'success') {
                 const issues = outcome.issues.length ? ' Smoke tests reported ' + outcome.issues.length + ' issue(s).' : '';
-                showStatus('success', 'Done! Your restructured project is in "structured_project".' + issues);
+                const health = outcome.health
+                    ? ' Health score ' + outcome.health.before + ' → ' + outcome.health.after + '.' : '';
+                const ai = outcome.offline ? ' No AI was used.'
+                    : (outcome.usage ? ' AI usage: ' + outcome.usage.totalTokens + ' tokens.' : '');
+                showStatus('success', 'Done! Your restructured project is in "structured_project".' + health + issues + ai);
             } else if (outcome.status === 'cancelled') {
                 showStatus('info', 'Cancelled.');
             } else if (outcome.status === 'error') {

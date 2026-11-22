@@ -7,7 +7,9 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 
 from velora import llm
+from velora.analysis import analyze_project
 from velora.common import PERSONAS, resolve_locations
+from velora.health import compare, format_report, health_report
 from velora.discovery import execute_phase1
 from velora.documentation import execute_phase3
 from velora.restructure import execute_phase2
@@ -31,6 +33,7 @@ class RunOptions:
     work_dir: str | None = None
     output_dir: str | None = None
     run_entry_points: bool = False
+    offline: bool = False  # Plan with rules + import graph and template docs: no AI calls.
 
     def __post_init__(self):
         if self.persona not in PERSONAS:
@@ -70,13 +73,15 @@ def _run_phase(emit: Emit, number: int, name: str, exit_code: int, func, **kwarg
 
 
 def run_pipeline(options: RunOptions, emit: Emit) -> dict:
-    """Runs all phases. Returns {"outputPath", "issues", "usage"}; raises PipelineError."""
+    """Runs all phases. Returns {"outputPath", "issues", "usage", "health", "warnings",
+    "gitignored", "offline"}; raises PipelineError."""
     project_root, work_dir, output_root = resolve_locations(SimpleNamespace(
         project_path=options.project_path, work_dir=options.work_dir, output_dir=options.output_dir))
     llm.reset_usage()
+    model = "offline (no AI)" if options.offline else llm.describe()
 
     _progress(emit, 0, "Initializing", "Starting the refactoring process...")
-    print(f"Project: {project_root}\nOutput:  {output_root}\nWork files: {work_dir}\nModel: {llm.describe()}")
+    print(f"Project: {project_root}\nOutput:  {output_root}\nWork files: {work_dir}\nModel: {model}")
     print("-" * 50)
 
     _run_phase(emit, 1, "Discovery & Strategy", EXIT_CODE_PHASE_1_FAILED, execute_phase1,
@@ -86,22 +91,35 @@ def run_pipeline(options: RunOptions, emit: Emit) -> dict:
                use_cases=split_list(options.use_cases) or ["Suggest a clean project structure"],
                success_metrics=options.success_metrics,
                work_dir=work_dir,
-               output_root=output_root)
+               output_root=output_root,
+               offline=options.offline)
 
+    phase2: dict = {}
     _run_phase(emit, 2, "Execution & Refactoring", EXIT_CODE_PHASE_2_FAILED, execute_phase2,
-               work_dir=work_dir, output_root=output_root, auto_confirm=True)
+               work_dir=work_dir, output_root=output_root, auto_confirm=True,
+               offline=options.offline, result_out=phase2)
 
     issues: list[str] = []
     _run_phase(emit, 3, "Documentation & Verification", EXIT_CODE_PHASE_3_FAILED, execute_phase3,
                work_dir=work_dir, output_root=output_root,
-               run_entry_points=options.run_entry_points, issues_out=issues)
+               run_entry_points=options.run_entry_points, issues_out=issues, offline=options.offline)
+
+    # Health of the result, judged with the original project's module names, so an
+    # import of a module that no longer exists counts as unresolved.
+    after = health_report(analyze_project(output_root, internal_hint=phase2.get("internal_names", [])))
+    health = compare(phase2["health_before"], after) if "health_before" in phase2 else None
 
     usage = llm.usage.as_dict()
     print("-" * 50)
+    if health:
+        print(f"Health score: {health['before']} -> {health['after']} ({health['change']:+d})")
+        print("  " + format_report(after).replace("\n", "\n  "))
     print(f"AI usage: {usage['totalTokens']} tokens in {usage['calls']} call(s) "
           f"({usage['inputTokens']} in, {usage['outputTokens']} out, {usage['thinkingTokens']} thinking)")
     summary = f"Agent finished! Your new project is ready at: {output_root}"
     if issues:
         summary += f" ({len(issues)} smoke-test issue(s), see the log)"
     _progress(emit, 0, "Complete", summary)
-    return {"outputPath": str(output_root), "issues": issues, "usage": usage}
+    return {"outputPath": str(output_root), "issues": issues, "usage": usage, "health": health,
+            "warnings": phase2.get("plan_warnings", []), "gitignored": phase2.get("gitignored", 0),
+            "offline": options.offline}

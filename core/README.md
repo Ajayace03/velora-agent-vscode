@@ -8,6 +8,7 @@ The Python core of [Velora](../extension/README.md): it restructures a Python pr
 export GOOGLE_API_KEY=...            # PowerShell: $env:GOOGLE_API_KEY = "..."
 velora run --project-path path/to/project --persona Developer \
            --pain-points "messy imports,no docs" --use-cases "src layout,docs"
+velora run --project-path path/to/project --persona Student --offline   # no AI, no key
 velora rpc                           # JSON-RPC over stdio (used by the extension)
 velora version
 ```
@@ -36,6 +37,14 @@ uv pip compile pyproject.toml --universal --python-version 3.11 --generate-hashe
 | `rpc.py` | JSON-RPC 2.0 server over stdio |
 | `pipeline.py` | Runs the phases in order |
 | `discovery.py` / `restructure.py` / `documentation.py` | Phases 1–3 |
+| `scan.py` | Finds files (respecting `.gitignore`) and classifies each by kind |
+| `analysis.py` | Per-module facts, import graph, cycles, unresolved imports, frameworks — all local |
+| `rules.py` + `personas/*.toml` | Persona and framework placement rules |
+| `grouping.py` | Groups loose modules by name and by import relationships |
+| `planner.py` | The offline planner (no AI) and data-path warnings |
+| `health.py` | Project health score (0–100) with explained deductions |
 | `llm.py` | The only way the pipeline calls an AI model; tracks token usage |
 | `providers/` | Model providers (Gemini today) |
-| `common.py` | Shared constants and file helpers |
+| `common.py` | Shared constants, file helpers and module naming (src layout) |
+
+Tests run the whole pipeline offline on the sample projects in [`../corpus`](../corpus).

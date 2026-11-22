@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 import * as fs from 'fs';
 import * as path from 'path';
 import { getApiKey, promptForApiKey } from './apiKey';
-import { OUTPUT_DIR_NAME, OUTPUT_MARKER, RunOutcome, parseAgentInput, runAgent } from './agentRunner';
+import { OUTPUT_DIR_NAME, OUTPUT_MARKER, RunOutcome, isOffline, parseAgentInput, runAgent } from './agentRunner';
 import { migrateLegacySettings } from './settings';
 import { getWebviewContent } from './webview';
 
@@ -120,9 +120,11 @@ async function handleSubmit(context: vscode.ExtensionContext, data: unknown) {
     if (!projectPath) {
         return;
     }
-    const apiKey = await getApiKey(context);
-    if (!apiKey) {
-        vscode.window.showErrorMessage('Velora needs a Google Gemini API key. Run "Velora: Set Google API Key".');
+    // Offline mode plans without AI, so it needs no key.
+    const apiKey = isOffline() ? undefined : await getApiKey(context);
+    if (!isOffline() && !apiKey) {
+        vscode.window.showErrorMessage('Velora needs a Google Gemini API key. Run "Velora: Set Google API Key", ' +
+            'or set "Velora: Provider" to offline to restructure without AI.');
         return;
     }
     if (!(await confirmOutputFolder(projectPath))) {
@@ -148,8 +150,12 @@ async function handleSubmit(context: vscode.ExtensionContext, data: unknown) {
         const issues = outcome.issues.length
             ? ` Smoke tests reported ${outcome.issues.length} issue(s); see the output for details.`
             : '';
+        const health = outcome.health ? ` Health score ${outcome.health.before} → ${outcome.health.after}.` : '';
+        const warnings = outcome.warnings?.length
+            ? ` ${outcome.warnings.length} data-file path(s) in your code may need updating (see the output).`
+            : '';
         const choice = await vscode.window.showInformationMessage(
-            `Velora finished! Your restructured project is in "${OUTPUT_DIR_NAME}".${issues}`,
+            `Velora finished! Your restructured project is in "${OUTPUT_DIR_NAME}".${health}${issues}${warnings}`,
             'Reveal in Explorer', 'Open in New Window');
         const uri = vscode.Uri.file(outcome.outputPath);
         if (choice === 'Reveal in Explorer') {

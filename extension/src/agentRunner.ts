@@ -26,8 +26,31 @@ export interface TokenUsage {
     calls: number;
 }
 
+export interface HealthChange {
+    before: number;
+    after: number;
+    change: number;
+}
+
+/** What the core's `run` method returns. */
+export interface RunResult {
+    outputPath: string;
+    issues: string[];
+    usage: TokenUsage;
+    health: HealthChange | null;
+    warnings: string[];
+    gitignored: number;
+    offline: boolean;
+}
+
+/** True when Velora is set to plan without any AI (no API key needed). */
+export function isOffline(): boolean {
+    return vscode.workspace.getConfiguration(SECTION).get<string>('provider') === 'offline';
+}
+
 export type RunOutcome =
-    | { status: 'success'; outputPath: string; issues: string[]; usage?: TokenUsage }
+    | { status: 'success'; outputPath: string; issues: string[]; usage?: TokenUsage; health?: HealthChange | null;
+        warnings?: string[]; offline?: boolean }
     | { status: 'cancelled' }
     | { status: 'error'; message: string };
 
@@ -68,7 +91,7 @@ export async function runAgent(
     output: vscode.OutputChannel,
     projectPath: string,
     input: AgentInput,
-    apiKey: string,
+    apiKey: string | undefined,
     progress: vscode.Progress<{ message?: string }>,
     token: vscode.CancellationToken,
 ): Promise<RunOutcome> {
@@ -104,7 +127,7 @@ export async function runAgent(
         pythonPath,
         corePath: path.join(context.extensionPath, 'core'),
         cwd: workDir,
-        env: { GOOGLE_API_KEY: apiKey },
+        env: { GOOGLE_API_KEY: apiKey ?? '' },
         onNotification: (method, params) => {
             if (method === 'progress') {
                 const message = params.phase ? `Phase ${params.phase}: ${params.message}` : String(params.message);
@@ -121,7 +144,8 @@ export async function runAgent(
     try {
         const info = await core.request<{ version: string; model: string }>('initialize', { model: model || null }, token);
         output.appendLine(`>>> Velora core ${info.version}, model: ${info.model}`);
-        const result = await core.request<{ outputPath: string; issues: string[]; usage: TokenUsage }>('run', {
+        const offline = isOffline();
+        const result = await core.request<RunResult>('run', {
             projectPath,
             workDir,
             outputDir,
@@ -130,12 +154,16 @@ export async function runAgent(
             useCases: input.useCases,
             successMetrics: input.successMetrics,
             runEntryPoints: config.get<boolean>('runEntryPoints') ?? false,
+            offline,
         }, token);
         await core.request('shutdown', {}, token).catch(() => undefined);
         output.appendLine('---------------------------------------------------');
-        output.appendLine(`>>> Velora finished successfully! AI usage: ${result.usage.totalTokens} tokens ` +
-            `in ${result.usage.calls} call(s).`);
-        return { status: 'success', outputPath: result.outputPath || outputDir, issues: result.issues ?? [], usage: result.usage };
+        const usage = offline ? 'offline, no AI used' : `AI usage: ${result.usage.totalTokens} tokens in ${result.usage.calls} call(s)`;
+        output.appendLine(`>>> Velora finished successfully! (${usage})`);
+        return {
+            status: 'success', outputPath: result.outputPath || outputDir, issues: result.issues ?? [],
+            usage: result.usage, health: result.health, warnings: result.warnings ?? [], offline: result.offline,
+        };
     } catch (error) {
         output.appendLine('---------------------------------------------------');
         if (token.isCancellationRequested || error instanceof vscode.CancellationError) {

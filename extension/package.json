@@ -61,6 +61,19 @@
     "configuration": {
       "title": "Velora",
       "properties": {
+        "velora.provider": {
+          "type": "string",
+          "default": "gemini",
+          "enum": [
+            "gemini",
+            "offline"
+          ],
+          "enumDescriptions": [
+            "Google Gemini plans the structure and writes the documentation (needs an API key).",
+            "No AI at all: Velora's persona rules and import-graph grouping plan the structure, and documentation comes from templates. Free, private, works without internet."
+          ],
+          "description": "How Velora plans the new structure."
+        },
         "velora.model": {
           "type": "string",
           "default": "gemini-4-hydrogen",

@@ -5,6 +5,7 @@
 No network access or real API key is needed: AI calls go to a fake provider.
 """
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -29,8 +30,10 @@ def rewrite(source: str, current: str, file_mapping: dict):
 
 class CommonTests(unittest.TestCase):
     def test_module_name_for(self):
-        self.assertEqual(common.module_name_for("src/pkg/mod.py"), "src.pkg.mod")
-        self.assertEqual(common.module_name_for("src/pkg/__init__.py"), "src.pkg")
+        self.assertEqual(common.module_name_for("src/pkg/mod.py"), "pkg.mod")  # src layout
+        self.assertEqual(common.module_name_for("src/pkg/__init__.py"), "pkg")
+        self.assertEqual(common.module_name_for("pkg/mod.py"), "pkg.mod")
+        self.assertEqual(common.module_names_for_existing("src/pkg/mod.py"), ["src.pkg.mod", "pkg.mod"])
         self.assertIsNone(common.module_name_for("my-script.py"))
         self.assertIsNone(common.module_name_for("data.csv"))
 
@@ -84,12 +87,12 @@ class ImportRewriteTests(unittest.TestCase):
 
     def test_absolute_imports(self):
         code, _ = rewrite("import utils\nfrom helpers import greet\nimport os, utils as u\n", "main.py", self.MAPPING)
-        self.assertEqual(code, "import src.core.utils as utils\nfrom src.core.greeting import greet\n"
-                               "import os, src.core.utils as u\n")
+        self.assertEqual(code, "import core.utils as utils\nfrom core.greeting import greet\n"
+                               "import os, core.utils as u\n")
 
     def test_submodule_and_renamed_module_imports(self):
         code, _ = rewrite("from pkg import b\nfrom pkg import a\n", "main.py", self.MAPPING)
-        self.assertEqual(code, "from src.pkg import renamed_b as b\nfrom src.pkg import a\n")
+        self.assertEqual(code, "from pkg import renamed_b as b\nfrom pkg import a\n")
 
     def test_relative_imports(self):
         source = "from . import b\nfrom .b import thing\nfrom .b import *\nfrom .sub.c import f\n"
@@ -99,7 +102,7 @@ class ImportRewriteTests(unittest.TestCase):
 
     def test_script_directory_import(self):
         code, _ = rewrite("import local\n", "scripts/run.py", self.MAPPING)
-        self.assertEqual(code, "import src.core.local as local\n")
+        self.assertEqual(code, "import core.local as local\n")
 
     def test_external_imports_untouched(self):
         source = "import os\nfrom os.path import join\nimport numpy as np\nfrom __future__ import annotations\n"
@@ -228,7 +231,8 @@ class EndToEndTests(unittest.TestCase):
         self.assertFalse((self.work / "temp_project_for_refactor").exists())
         self.assertEqual((self.out / "requirements.txt").read_text(encoding="utf-8"), "requests\n")
 
-        result = subprocess.run([sys.executable, "-m", "src.main"], cwd=self.out, capture_output=True, text=True)
+        env = {**os.environ, "PYTHONPATH": str(self.out / "src")}  # src layout
+        result = subprocess.run([sys.executable, "-m", "main"], cwd=self.out, capture_output=True, text=True, env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "MAIN 5 hi2 User")
 

@@ -39,8 +39,17 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 - Smaller package: compressed icon, no Python caches or dev files in the .vsix
 
 ### Added
+- **Offline mode** (`velora.provider: offline`, `velora run --offline`): restructures a project with no AI and no API key, using persona rules and import-graph grouping; documentation comes from templates
+- Local project analysis: symbols, imports, entry points, the internal import graph, circular imports, unresolved imports, environment variables, data-file paths used in code, and framework detection (Django, Flask, FastAPI, Streamlit, data science)
+- Persona layouts defined in TOML files; framework rules keep Django projects in place and move Flask `templates/`/`static/` with the app
+- Related modules are grouped by name (routes, db, models, utils, …) and by who imports whom; small projects stay flat
+- Project health score (0–100) before and after a run, with the reason for every deduction
+- Warnings for data files the code opens by a path that the restructure changes
+- `.gitignore` is respected: ignored files (often large data) are not copied, and the run reports how many were skipped
+- Restructured projects use the standard **src layout**: code in `src/<package>/`, imported as `<package>.…` (not `src.…`), with a `setup.py` for `pip install -e .`
+- Sample-project corpus (`corpus/`) used to test the whole pipeline offline
 - `velora` command-line tool (`velora run`, `velora rpc`, `velora version`) from the `velora-agent` Python package
-- Tests: core pipeline, Gemini provider and JSON-RPC server (34); extension activation, settings migration and real-core JSON-RPC (9), run against both the latest VS Code and the minimum supported version (1.85)
+- Tests: core pipeline, analysis, Gemini provider, JSON-RPC server and the offline corpus (58); extension activation, settings migration, real-core JSON-RPC and a full offline run (10), run against both the latest VS Code and the minimum supported version (1.85)
 
 ## [1.1.1] - 2026-11-22
 
