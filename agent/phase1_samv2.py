@@ -25,7 +25,7 @@ from google import genai
 AGENT_VERSION = "1.0.0"
 API_KEY = os.getenv("GOOGLE_API_KEY")
 CLIENT = genai.Client(api_key=API_KEY) if API_KEY else None
-MODEL = "gemini-2.5-flash"
+MODEL = "gemini-4-hydrogen"  # gemini-2.5-flash is rerouted by Google from 1 Dec 2026
 
 # --- Enhanced, Persona-Specific Markdown Templates ---
 PERSONAS = ["Developer", "Data Scientist", "Researcher", "Student"]
@@ -222,11 +222,14 @@ def summarize_and_cluster_pain_points(pain_points):
     if len(pain_points) < 2:
         return {"General Issues": pain_points}
     
+    # Built outside the f-string: a backslash inside an f-string expression is a
+    # SyntaxError before Python 3.12.
+    pain_points_list = "\n- ".join(pain_points)
     prompt = (
         "You are an expert project manager. Analyze the following user-stated pain points. "
         "Group them into 2-3 meaningful, thematic clusters. "
         "Return a JSON object where keys are your descriptive cluster names and values are the lists of pain points belonging to that cluster.\n\n"
-        f"Pain Points:\n- {'\n- '.join(pain_points)}\n\n"
+        f"Pain Points:\n- {pain_points_list}\n\n"
         "Example Output: {\"Code Modularity Issues\": [\"point a\", \"point b\"], \"Data Accessibility\": [\"point c\"]}\n"
         "JSON output only."
     )

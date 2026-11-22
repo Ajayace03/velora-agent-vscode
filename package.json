@@ -3,7 +3,7 @@
   "displayName": "Velora-Agent",
   "publisherDisplayName": "Cryptarchs",
   "description": "An AI agent to automatically refactor and document Python projects.",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "publisher": "cryptarchs",
   "icon": "images/icon.png",
   "repository": {

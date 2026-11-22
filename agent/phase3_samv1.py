@@ -22,7 +22,7 @@ from typing import Dict, List, Set, Tuple
 AGENT_VERSION = "1.0.0"
 API_KEY = os.getenv("GOOGLE_API_KEY")
 CLIENT = genai.Client(api_key=API_KEY) if API_KEY else None
-MODEL = "gemini-2.5-flash"
+MODEL = "gemini-4-hydrogen"  # gemini-2.5-flash is rerouted by Google from 1 Dec 2026
 PHASE2_OUTPUT_ROOT = Path("./structured_project")
 PHASE1_METADATA_JSON = Path("phase1_metadata.json")
 

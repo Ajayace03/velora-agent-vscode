@@ -24,7 +24,7 @@ import libcst as cst
 AGENT_VERSION = "1.0.0"
 API_KEY = os.getenv("GOOGLE_API_KEY")
 CLIENT = genai.Client(api_key=API_KEY) if API_KEY else None
-MODEL = "gemini-2.5-flash"
+MODEL = "gemini-4-hydrogen"  # gemini-2.5-flash is rerouted by Google from 1 Dec 2026
 PHASE1_METADATA_JSON = Path("phase1_metadata.json")
 OUTPUT_ROOT = Path("./structured_project")
 
@@ -244,7 +244,7 @@ Strictly output JSON only.
         response = CLIENT.models.generate_content(
             model=MODEL,
             contents=prompt,
-            config={"response_mime_type": "application/json", "temperature": 0.2}
+            config={"response_mime_type": "application/json"}  # newer models no longer accept temperature
         )
         return json.loads(response.text)
     except Exception as e:
