@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { parseAgentInput, parseEditedMapping } from '../agentRunner';
+import { describeVerification, parseAgentInput, parseEditedMapping, resolveInside, verifyOptions } from '../agentRunner';
 import { CoreClient, CoreError } from '../coreClient';
 import { LEGACY_SECTION, SECTION, migrateLegacySettings } from '../settings';
 
@@ -28,7 +28,7 @@ suite('Velora extension', () => {
         await extension.activate();
 
         const commands = await vscode.commands.getCommands(true);
-        for (const id of ['velora.start', 'velora.setApiKey', 'velora.undo', 'velora.reviewChanges',
+        for (const id of ['velora.start', 'velora.setApiKey', 'velora.undo', 'velora.reviewChanges', 'velora.verify',
             'ai-project-refactorer.start', 'ai-project-refactorer.setApiKey']) {
             assert.ok(commands.includes(id), `${id} should be registered`);
         }
@@ -112,6 +112,41 @@ suite('parseEditedMapping', () => {
         assert.strictEqual(typeof parseEditedMapping({ 'a.py': ' ', 'b.csv': 'b.csv' }, planned), 'string');
         assert.strictEqual(typeof parseEditedMapping(null, planned), 'string');
         assert.deepStrictEqual(parseEditedMapping({ ...planned, 'evil.py': '../x' }, planned), planned);
+    });
+});
+
+suite('verification helpers', () => {
+    test('resolveInside keeps paths inside the output folder', () => {
+        const root = path.join(os.tmpdir(), 'velora-out');
+        assert.strictEqual(resolveInside(root, 'src/a.py'), path.join(root, 'src', 'a.py'));
+        assert.strictEqual(resolveInside(root, '../escape.py'), undefined);
+        assert.strictEqual(resolveInside(root, 'src/../../escape.py'), undefined);
+        assert.strictEqual(resolveInside(root, path.join(root, 'abs.py')), undefined);
+        assert.strictEqual(resolveInside(root, ''), undefined);
+    });
+
+    test('verifyOptions reads velora.verify.* settings', async () => {
+        const config = vscode.workspace.getConfiguration(SECTION);
+        assert.deepStrictEqual(verifyOptions(), { importSmoke: false, runTests: false, typeChecker: 'auto', python: null });
+        await config.update('verify.runTests', true, vscode.ConfigurationTarget.Global);
+        await config.update('verify.typeChecker', 'off', vscode.ConfigurationTarget.Global);
+        await config.update('verify.projectPython', '  /opt/py  ', vscode.ConfigurationTarget.Global);
+        try {
+            assert.deepStrictEqual(verifyOptions(), { importSmoke: false, runTests: true, typeChecker: 'off', python: '/opt/py' });
+        } finally {
+            for (const key of ['verify.runTests', 'verify.typeChecker', 'verify.projectPython']) {
+                await config.update(key, undefined, vscode.ConfigurationTarget.Global);
+            }
+        }
+    });
+
+    test('describeVerification', () => {
+        assert.strictEqual(describeVerification({ passed: true, repairs: [] }), 'Verification passed: no new problems.');
+        assert.match(describeVerification({ passed: false, newErrors: 2, repairs: [
+            { path: 'a.py', line: 1, statement: 'import b', target: 'pkg.b', source: 'local', reason: '' }] }),
+        /2 new problem\(s\)\. Repaired 1 import/);
+        assert.match(describeVerification({ passed: null, error: 'boom' }), /did not run: boom/);
+        assert.strictEqual(describeVerification(undefined), 'Verification did not run.');
     });
 });
 
@@ -252,10 +287,16 @@ suite('CoreClient (real core)', function () {
             });
             assert.ok(!fs.existsSync(path.join(project, 'structured_project')), 'planning must not write anything');
             const edited = { ...plan.fileMapping, 'scores.csv': 'data/results/scores.csv' };
-            const applied = await client.request<{ runId: string; outputPath: string; changes: unknown[] }>('apply', {
-                planId: plan.planId, workDir: work, fileMapping: edited, mode: 'copy',
+            const applied = await client.request<{ runId: string; outputPath: string; changes: unknown[];
+                verification: { passed: boolean; checks: { name: string }[] } }>('apply', {
+                planId: plan.planId, workDir: work, fileMapping: edited, mode: 'copy', verify: { typeChecker: 'off' },
             });
             assert.ok(fs.existsSync(path.join(applied.outputPath, 'data', 'results', 'scores.csv')));
+            assert.strictEqual(applied.verification.passed, true);
+            assert.ok(applied.verification.checks.some(c => c.name === 'imports'));
+            const verified = await client.request<{ runId: string; passed: boolean }>('verify', { workDir: work });
+            assert.strictEqual(verified.runId, applied.runId);
+            assert.strictEqual(verified.passed, true);
             const undone = await client.request<{ runId: string }>('undo', { workDir: work });
             assert.strictEqual(undone.runId, applied.runId);
             assert.ok(!fs.existsSync(path.join(project, 'structured_project')));
@@ -285,9 +326,10 @@ suite('CoreClient (real core)', function () {
                 projectPath: project, workDir: work, persona: 'Student', painPoints: 'messy', useCases: 'tidy', offline: true,
             });
             assert.strictEqual(plan.git.clean, true);
-            const applied = await client.request<{ branch: string; commit: string }>('apply', {
-                planId: plan.planId, workDir: work, mode: 'git',
+            const applied = await client.request<{ branch: string; commit: string; verification: { passed: boolean } }>('apply', {
+                planId: plan.planId, workDir: work, mode: 'git', verify: { typeChecker: 'off' },
             });
+            assert.strictEqual(applied.verification.passed, true);
             assert.strictEqual(git('rev-parse', '--abbrev-ref', 'HEAD'), applied.branch);
             assert.ok(fs.existsSync(path.join(project, 'src', 'main.py')));
             assert.strictEqual(git('status', '--porcelain'), '');

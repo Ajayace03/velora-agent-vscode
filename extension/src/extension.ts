@@ -4,8 +4,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { getApiKey, promptForApiKey } from './apiKey';
 import {
-    ApplyMode, ApplyResult, Outcome, OUTPUT_DIR_NAME, OUTPUT_MARKER, PlanResult, applyPlan, isOffline,
-    parseAgentInput, parseEditedMapping, planProject, undoRun,
+    ApplyMode, ApplyResult, Outcome, OUTPUT_DIR_NAME, OUTPUT_MARKER, PlanResult, applyPlan, describeVerification,
+    isOffline, parseAgentInput, parseEditedMapping, planProject, resolveInside, undoRun, verifyRun,
 } from './agentRunner';
 import { migrateLegacySettings } from './settings';
 import { getWebviewContent } from './webview';
@@ -35,6 +35,7 @@ export function activate(context: vscode.ExtensionContext) {
         },
         'velora.undo': () => handleUndo(context),
         'velora.reviewChanges': () => reviewChanges(),
+        'velora.verify': () => handleVerify(context),
     };
     context.subscriptions.push(outputChannel);
     for (const [id, handler] of Object.entries(commands)) {
@@ -86,6 +87,9 @@ function showPanel(context: vscode.ExtensionContext) {
                 break;
             case 'review':
                 await reviewChanges();
+                break;
+            case 'open-problem':
+                await openProblem(message.path, message.line);
                 break;
             case 'reveal':
                 if (lastRun) {
@@ -213,8 +217,10 @@ async function handleApply(context: vscode.ExtensionContext, data: unknown, mode
         const r = outcome.result;
         const where = r.mode === 'git' ? `branch "${r.branch}"` : `"${OUTPUT_DIR_NAME}"`;
         const health = r.health ? ` Health score ${r.health.before} → ${r.health.after}.` : '';
-        const choice = await vscode.window.showInformationMessage(
-            `Velora finished! Your restructured project is on ${where}.${health}`, 'Review Changes', 'Undo');
+        const text = `Velora finished! Your restructured project is on ${where}.${health} ${describeVerification(r.verification)}`;
+        const choice = r.verification?.passed === false
+            ? await vscode.window.showWarningMessage(text, 'Review Changes', 'Undo')
+            : await vscode.window.showInformationMessage(text, 'Review Changes', 'Undo');
         if (choice === 'Review Changes') {
             await reviewChanges();
         } else if (choice === 'Undo') {
@@ -261,6 +267,45 @@ async function handleUndo(context: vscode.ExtensionContext) {
     }
 }
 
+/** Check the last run's result again (after you edited it, or with other verify settings). */
+async function handleVerify(context: vscode.ExtensionContext) {
+    if (isRunning) {
+        return;
+    }
+    const projectPath = lastRun?.projectPath ?? (await pickProjectFolder());
+    if (!projectPath) {
+        return;
+    }
+    const outcome = await withBusy('Velora: verifying', true,
+        (progress, token) => verifyRun(context, outputChannel, projectPath, lastRun?.result.runId, progress, token));
+    if (outcome.status === 'success') {
+        if (lastRun) {
+            lastRun.result.verification = outcome.result;
+        }
+        postToPanel({ command: 'verified', verification: outcome.result });
+        const text = `Velora: ${describeVerification(outcome.result)}`;
+        void (outcome.result.passed ? vscode.window.showInformationMessage(text) : vscode.window.showWarningMessage(text));
+    } else {
+        postToPanel({ command: 'set-running', running: false });
+        notifyFailure(outcome);
+    }
+}
+
+/** Opens a file named in a verification problem, at its line (only inside the run's output). */
+async function openProblem(relPath: unknown, line: unknown) {
+    if (!lastRun || typeof relPath !== 'string') {
+        return;
+    }
+    const file = resolveInside(lastRun.result.outputPath, relPath);
+    if (!file || !fs.existsSync(file)) {
+        return;
+    }
+    const lineNumber = typeof line === 'number' && line > 0 ? line - 1 : 0;
+    const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
+    const position = new vscode.Position(lineNumber, 0);
+    await vscode.window.showTextDocument(document, { selection: new vscode.Range(position, position) });
+}
+
 /** Side-by-side diffs of every file Velora rewrote (original vs. new location). */
 async function reviewChanges() {
     if (!lastRun) {
@@ -275,7 +320,11 @@ async function reviewChanges() {
         return;
     }
     const pick = await vscode.window.showQuickPick(
-        rewritten.map(c => ({ label: c.to, description: c.from !== c.to ? `from ${c.from}` : 'rewritten in place', change: c })),
+        rewritten.map(c => ({
+            label: c.to,
+            description: (c.from !== c.to ? `from ${c.from}` : 'rewritten in place') + (c.repaired ? ' · imports repaired' : ''),
+            change: c,
+        })),
         { placeHolder: `${rewritten.length} rewritten file(s), ${moved} moved without changes. Pick one to compare.` });
     if (pick) {
         const left = vscode.Uri.file(pick.change.original!);

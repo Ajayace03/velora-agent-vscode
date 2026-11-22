@@ -145,6 +145,10 @@ Search for **"Velora"** in Settings (`Ctrl+,`):
 | `velora.customModel` | Any other Gemini model ID; overrides `velora.model` when set | *(empty)* |
 | `velora.pythonPath` | Python 3.11+ used to create Velora's environment. Leave empty to detect it automatically. | *(empty)* |
 | `velora.runEntryPoints` | Run the restructured project's entry points as a smoke test. **This executes your code**, so it is off by default. | `false` |
+| `velora.verify.typeChecker` | `auto`: also ask pyright/basedpyright about broken imports when one is installed (it only reads code); `off`: skip it | `auto` |
+| `velora.verify.runImportSmokeTest` | Also import every module, before and after, and report modules that only fail after the restructure. Runs on a scratch copy, but **executes your modules' top-level code**. | `false` |
+| `velora.verify.runTests` | Also run pytest before and after and report tests that only fail after the restructure. Runs on a scratch copy, but **executes your tests**. | `false` |
+| `velora.verify.projectPython` | Python with your project's dependencies, for the two checks above. Empty: your `.venv`/`venv`/`env`, else Velora's own environment | *(empty)* |
 
 Settings from Velora 1.x (`ai-project-refactorer.*`) are moved to the new names automatically.
 
@@ -177,9 +181,27 @@ Settings from Velora 1.x (`ai-project-refactorer.*`) are moved to the new names 
 
 5. **Monitor progress** — Check the **"Velora AI Agent"** Output Channel (bottom panel → dropdown → select "Velora AI Agent") for detailed real-time logs.
 
-6. **Check the result** — Your restructured project will be in the `structured_project/` folder inside your workspace. Velora reports the project's **health score before and after** (0–100, with the reason for every point lost) and lists what it rewrote. **Review changes** opens side-by-side diffs of every rewritten file, and **Undo** removes the output folder or deletes the git branch (also available as `Velora: Undo Last Run`).
+6. **Check the result** — Your restructured project will be in the `structured_project/` folder inside your workspace. Velora **verifies** it against your original project (see below), reports the project's **health score before and after** (0–100, with the reason for every point lost) and lists what it rewrote. **Review changes** opens side-by-side diffs of every rewritten file, and **Undo** removes the output folder or deletes the git branch (also available as `Velora: Undo Last Run`).
 
 Files matched by your `.gitignore` (often large data folders) are not copied; the output panel says how many were skipped. If your code opens data files by path (for example `pd.read_csv("sales.csv")`) and those files moved, Velora lists each one so you can update the path.
+
+### Verification
+
+After applying a plan, Velora runs the same checks on your original project and on the result, and shows only the problems the restructure **introduced**. Problems your project already had are never counted against it.
+
+| Check | What it finds | Runs your code? |
+|---|---|---|
+| Syntax | Files that no longer compile | No |
+| Project imports | Imports of your own modules that resolve nowhere | No |
+| Imported names | `from module import name` where `module` has no `name` | No |
+| ruff | Undefined names (e.g. `pkg.mod.x` left behind), redefined or unused imports | No |
+| pyright / basedpyright | Missing imports and unknown import symbols (when installed) | No |
+| Import every module | Modules that fail to import only after the move (`velora.verify.runImportSmokeTest`) | Yes, on a scratch copy |
+| pytest | Tests that fail only after the move (`velora.verify.runTests`) | Yes, on a scratch copy |
+
+When an import broke, Velora **repairs** it before finishing: it points it at the module it imported in your original project, or at the one module that matches by name or defines the imported names. If several modules fit, one small AI call chooses between them (never anything else); offline, they are listed for you. Repaired files show up in **Review changes**. In git-branch mode, verification and repairs happen before the commit.
+
+The result screen shows each check with its count before and after; click a new problem to open the file at that line. After editing the result, run **Velora: Verify the Last Run Again** (or `velora verify` in a terminal; exit code 0 means no new problems).
 
 ### Running the Restructured Project
 
@@ -231,7 +253,11 @@ If need to stop the agent mid-run, click the **Cancel** button on the progress n
 - Generates `.gitignore` and `setup.py`
 - Uses AI to generate a professional `README.md` (keeping your existing one as `README.original.md`)
 - Uses AI to generate a `PROJECT_WORKFLOW.md` (a compact code summary is sent, capped in size)
-- Runs smoke tests: a syntax check of every file, plus running entry points if you turned on `runEntryPoints`
+- Runs entry points as a smoke test if you turned on `runEntryPoints`
+
+### Verification & Repair
+- Checks the original project and the result the same way and reports only new problems (see [Verification](#verification))
+- Repairs broken imports locally, with at most one small AI call to choose between candidates
 
 ---
 
@@ -269,6 +295,11 @@ The AI adapts its restructuring approach based on your selected persona:
 
 ### Smoke test warnings
 - With `runEntryPoints` on, entry points can fail if they need external resources (databases, APIs, credentials) that aren't available during testing. Scripts still running after 10 seconds are stopped and not counted as failures.
+
+### "Verification found new problems"
+- Each problem is listed on the result screen and in the output panel; click one to open the file. Fix it in the result (or undo the run), then run **Velora: Verify the Last Run Again**.
+- The import and test checks use your project's Python (`.venv`, `venv` or `env`, or `velora.verify.projectPython`). Without one, third-party imports fail in Velora's own environment; that happens before and after alike, so it does not count as new.
+- A check marked *skipped* did not run (for example pytest is not installed in that Python); the reason is shown next to it.
 
 ### "pipreqs failed"
 - This is a non-critical warning. Velora keeps your project's original `requirements.txt` instead.

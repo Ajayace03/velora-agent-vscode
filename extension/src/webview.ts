@@ -104,6 +104,23 @@ export function getWebviewContent(webview: vscode.Webview): string {
     .row.edited input[type=text] { border-color: var(--vscode-inputValidation-warningBorder, var(--vscode-focusBorder)); }
     .arrow { color: var(--vscode-descriptionForeground); }
     .done-details { padding-left: 18px; }
+    .status.warn { border-left-color: var(--vscode-editorWarning-foreground, #cca700); }
+    .verify { margin: 12px 0; }
+    .verify h3 { display: flex; gap: 8px; align-items: center; margin: 0 0 6px; font-size: 1.05em; }
+    .verify table { border-collapse: collapse; width: 100%; margin: 6px 0; }
+    .verify th, .verify td { text-align: left; padding: 3px 8px;
+        border-bottom: 1px solid var(--vscode-widget-border, transparent); }
+    .verify td.num, .verify th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .verify tr.failed td:first-child::before { content: "✕ "; color: var(--vscode-errorForeground, #f14c4c); }
+    .verify tr.warning td:first-child::before { content: "! "; color: var(--vscode-editorWarning-foreground, #cca700); }
+    .verify tr.passed td:first-child::before { content: "✓ "; color: var(--vscode-testing-iconPassed, #2ea043); }
+    .verify tr.skipped td { color: var(--vscode-descriptionForeground); }
+    .verify tr.skipped td:first-child::before { content: "– "; }
+    .chip.ok { background: var(--vscode-testing-iconPassed, #2ea043); color: var(--vscode-editor-background); }
+    .chip.bad { background: var(--vscode-inputValidation-errorBorder, #f14c4c); color: var(--vscode-editor-background); }
+    button.link { background: none; color: var(--vscode-textLink-foreground); padding: 0; border: 0;
+        font-family: var(--vscode-editor-font-family); text-align: left; cursor: pointer; }
+    button.link:hover:not(:disabled) { background: none; text-decoration: underline; }
 </style>
 </head>
 <body>
@@ -179,6 +196,16 @@ export function getWebviewContent(webview: vscode.Webview): string {
         <h2 id="done-title">Done</h2>
         <div class="chips" id="done-chips"></div>
         <ul class="done-details" id="done-details"></ul>
+        <div class="verify" id="verify">
+            <h3>Verification <span class="chip" id="verify-badge"></span></h3>
+            <p class="muted" id="verify-summary"></p>
+            <table id="verify-table" hidden>
+                <thead><tr><th>Check</th><th class="num">Before</th><th class="num">After</th><th class="num">New</th></tr></thead>
+                <tbody id="verify-rows"></tbody>
+            </table>
+            <ul class="messages" id="verify-problems"></ul>
+            <ul class="messages" id="verify-repairs"></ul>
+        </div>
         <div class="actions">
             <button type="button" id="review-changes">Review changes</button>
             <button type="button" class="secondary" id="reveal">Reveal in Explorer</button>
@@ -386,8 +413,54 @@ export function getWebviewContent(webview: vscode.Webview): string {
         ].concat((rw.warnings || []).slice(0, 5)).concat(r.issues.slice(0, 5))
             .forEach(text => details.appendChild(el('li', { text })));
         $('reveal').hidden = r.mode === 'git';
+        renderVerification(r.verification);
         show('done');
-        showStatus('success', 'Done. Review the changes, or undo if you do not like the result.');
+        const v = r.verification || {};
+        if (v.passed === false) {
+            showStatus('warn', 'Done, but verification found ' + v.newErrors + ' new problem(s). Fix them, or undo.');
+        } else {
+            showStatus('success', 'Done. Review the changes, or undo if you do not like the result.');
+        }
+    }
+
+    function renderVerification(v) {
+        v = v || { passed: null };
+        const badge = $('verify-badge');
+        badge.className = 'chip' + (v.passed === true ? ' ok' : v.passed === false ? ' bad' : '');
+        badge.textContent = v.passed === true ? 'passed' : v.passed === false ? (v.newErrors + ' new problem(s)') : 'not run';
+        const fixed = v.fixed ? ' ' + v.fixed + ' existing problem(s) went away.' : '';
+        $('verify-summary').textContent = v.passed === null || v.passed === undefined
+            ? 'Verification did not run' + (v.error ? ': ' + v.error : '') + '.'
+            : 'The same checks ran on your original project and on the result; only new problems count.' + fixed;
+        const tbody = $('verify-rows');
+        tbody.textContent = '';
+        (v.checks || []).forEach(c => {
+            const skipped = c.status === 'skipped';
+            const row = el('tr', { className: c.status, title: skipped ? c.detail : '' }, [
+                el('td', { text: c.label + (skipped ? ' (' + c.detail + ')' : '') }),
+                el('td', { className: 'num', text: skipped ? '' : String(c.before) }),
+                el('td', { className: 'num', text: skipped ? '' : String(c.after) }),
+                el('td', { className: 'num', text: skipped ? '' : String(c.new) }),
+            ]);
+            tbody.appendChild(row);
+        });
+        $('verify-table').hidden = !(v.checks || []).length;
+        const problems = $('verify-problems');
+        problems.textContent = '';
+        (v.newProblems || []).slice(0, 15).forEach(p => {
+            const open = el('button', { type: 'button', className: 'link', text: p.message });
+            open.addEventListener('click', () => vscode.postMessage({ command: 'open-problem', path: p.path, line: p.line }));
+            problems.appendChild(el('li', { className: p.severity === 'error' ? '' : 'warn' }, [open]));
+        });
+        if ((v.newProblems || []).length > 15) {
+            problems.appendChild(el('li', { text: '… and ' + (v.newProblems.length - 15) + ' more in the output panel' }));
+        }
+        const repairs = $('verify-repairs');
+        repairs.textContent = '';
+        (v.repairs || []).forEach(r => repairs.appendChild(el('li', {
+            text: 'Repaired ' + r.path + ':' + r.line + ': ' + r.statement + ' → ' + r.target
+                + (r.source === 'ai' ? ' (chosen by AI)' : '') })));
+        (v.notes || []).forEach(n => repairs.appendChild(el('li', { className: 'warn', text: n })));
     }
 
     $('review-changes').addEventListener('click', () => vscode.postMessage({ command: 'review' }));
@@ -415,6 +488,12 @@ export function getWebviewContent(webview: vscode.Webview): string {
             } else if (outcome.status === 'error') {
                 showStatus('error', outcome.message);
             }
+        } else if (message.command === 'verified') {
+            setRunning(false);
+            renderVerification(message.verification);
+            showStatus(message.verification.passed ? 'success' : 'warn',
+                message.verification.passed ? 'Verified again: no new problems.'
+                    : 'Verified again: ' + message.verification.newErrors + ' new problem(s).');
         } else if (message.command === 'undone') {
             setRunning(false);
             plan = null;

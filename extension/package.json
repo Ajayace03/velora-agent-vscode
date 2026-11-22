@@ -63,6 +63,11 @@
         "category": "Velora"
       },
       {
+        "command": "velora.verify",
+        "title": "Verify the Last Run Again",
+        "category": "Velora"
+      },
+      {
         "command": "velora.undo",
         "title": "Undo Last Run",
         "category": "Velora"
@@ -123,6 +128,34 @@
           "type": "boolean",
           "default": false,
           "markdownDescription": "After restructuring, run each of the project's entry points (files with `if __name__ == \"__main__\"`) for up to 10 seconds as a smoke test. **This executes your project's code**, so leave it off unless that is safe."
+        },
+        "velora.verify.typeChecker": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "off"
+          ],
+          "default": "auto",
+          "enumDescriptions": [
+            "Use pyright or basedpyright when one is installed (on PATH or in Velora's environment).",
+            "Do not run a type checker."
+          ],
+          "markdownDescription": "After applying a plan, Velora checks the original project and the result and reports only **new** problems. With `auto`, it also asks pyright/basedpyright about imports that no longer resolve, when one is installed (it reads code, never runs it)."
+        },
+        "velora.verify.runImportSmokeTest": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Also import every module of the original and of the result, and report modules that only fail after the restructure. Runs on a scratch copy, but **it executes your modules' top-level code**, so leave it off unless that is safe."
+        },
+        "velora.verify.runTests": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Also run the project's tests with pytest, before and after, and report tests that only fail after the restructure. Runs on a scratch copy, but **it executes your tests**. Needs pytest in the project's Python."
+        },
+        "velora.verify.projectPython": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Python interpreter with the project's dependencies, used by the import and test checks. Empty: the project's `.venv`, `venv` or `env` folder if there is one, otherwise Velora's own environment (where third-party imports usually fail, before and after alike)."
         },
         "ai-project-refactorer.googleApiKey": {
           "type": "string",

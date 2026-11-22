@@ -65,6 +65,57 @@ export interface FileChange {
     to: string;
     rewritten: boolean;
     original: string | null;
+    repaired?: boolean;
+}
+
+export interface VerifyCheck {
+    name: string;
+    label: string;
+    status: 'passed' | 'warning' | 'failed' | 'skipped';
+    detail: string;
+    before: number | null;
+    after: number | null;
+    new: number;
+    fixed: number;
+}
+
+export interface VerifyProblem {
+    check: string;
+    code: string;
+    path: string;
+    line: number;
+    message: string;
+    symbol: string;
+    severity: 'error' | 'warning';
+}
+
+export interface VerifyRepair {
+    path: string;
+    line: number;
+    statement: string;
+    target: string;
+    source: 'local' | 'ai';
+    reason: string;
+}
+
+/** The result compared with the original project: only new problems count. */
+export interface Verification {
+    passed: boolean | null;          // null: verification could not run
+    error?: string;
+    checks?: VerifyCheck[];
+    newErrors?: number;
+    newWarnings?: number;
+    fixed?: number;
+    newProblems?: VerifyProblem[];
+    repairs?: VerifyRepair[];
+    notes?: string[];
+}
+
+export interface VerifyOptions {
+    importSmoke: boolean;
+    runTests: boolean;
+    typeChecker: 'auto' | 'off';
+    python: string | null;
 }
 
 /** What the core's `apply` method returns. */
@@ -85,6 +136,7 @@ export interface ApplyResult {
     dataPaths: string[];
     changes: FileChange[];
     budget: { limit: number | null; estimated: number; used: number; skipped: string[] };
+    verification: Verification;
 }
 
 export type Outcome<T> =
@@ -95,6 +147,29 @@ export type Outcome<T> =
 /** True when Velora is set to plan without any AI (no API key needed). */
 export function isOffline(): boolean {
     return vscode.workspace.getConfiguration(SECTION).get<string>('provider') === 'offline';
+}
+
+/** Verification settings (`velora.verify.*`) for the core's `apply` and `verify` methods. */
+export function verifyOptions(): VerifyOptions {
+    const config = vscode.workspace.getConfiguration(SECTION);
+    const python = (config.get<string>('verify.projectPython') ?? '').trim();
+    return {
+        importSmoke: config.get<boolean>('verify.runImportSmokeTest') ?? false,
+        runTests: config.get<boolean>('verify.runTests') ?? false,
+        typeChecker: config.get<string>('verify.typeChecker') === 'off' ? 'off' : 'auto',
+        python: python || null,
+    };
+}
+
+/** One line for the output channel and notifications. */
+export function describeVerification(v: Verification | undefined): string {
+    if (!v || v.passed === null || v.passed === undefined) {
+        return v?.error ? `Verification did not run: ${v.error}.` : 'Verification did not run.';
+    }
+    const repaired = v.repairs?.length ? ` Repaired ${v.repairs.length} import(s).` : '';
+    return v.passed
+        ? `Verification passed: no new problems.${repaired}`
+        : `Verification found ${v.newErrors ?? 0} new problem(s).${repaired}`;
 }
 
 /** Validates the form data posted by the webview. Returns the input or an error message. */
@@ -143,8 +218,18 @@ const EXIT_CODE_MESSAGES: Record<number, string> = {
     1: 'The agent hit an unexpected error.',
     2: 'Discovery failed. Check that your API key is valid.',
     3: 'Planning or restructuring failed.',
-    4: 'Documentation & verification failed.',
+    4: 'Generating documentation failed.',
 };
+
+/** `root/rel` if it stays inside root (no absolute paths or `..` escapes), else undefined. */
+export function resolveInside(root: string, rel: string): string | undefined {
+    if (!rel || path.isAbsolute(rel)) {
+        return undefined;
+    }
+    const base = path.resolve(root);
+    const full = path.resolve(base, rel);
+    return full === base || !full.startsWith(base + path.sep) ? undefined : full;
+}
 
 /** Velora's work folder for a project (plans and run history), in extension storage. */
 export function workDirFor(context: vscode.ExtensionContext, projectPath: string): string {
@@ -256,12 +341,31 @@ export async function applyPlan(
     output.appendLine(`>>> Velora: applying plan ${planId} (${mode === 'git' ? 'git branch' : 'copy'} mode)`);
     const result = await withCore(context, output, apiKey, progress, token, core => core.request<ApplyResult>('apply', {
         planId, workDir: workDirFor(context, projectPath), fileMapping: fileMapping ?? null, mode,
+        verify: verifyOptions(),
     }, token));
     if (result.status === 'success') {
         const r = result.result;
         const usage = r.offline ? 'offline, no AI used' : `AI usage: ${r.usage.totalTokens} tokens in ${r.usage.calls} call(s)`
             + (r.budget?.limit ? ` of a ${r.budget.limit}-token budget` : '');
         output.appendLine(`>>> Velora finished successfully! (${usage})`);
+        output.appendLine(`>>> ${describeVerification(r.verification)}`);
+    }
+    return result;
+}
+
+/** Check the last run's result again against the original project (read-only). */
+export async function verifyRun(
+    context: vscode.ExtensionContext, output: vscode.OutputChannel, projectPath: string, runId: string | undefined,
+    progress: vscode.Progress<{ message?: string }>, token: vscode.CancellationToken,
+): Promise<Outcome<Verification & { runId: string }>> {
+    output.show(true);
+    output.appendLine(`>>> Velora: verifying ${runId ?? 'the last run'}`);
+    const result = await withCore(context, output, undefined, progress, token, core =>
+        core.request<Verification & { runId: string }>('verify', {
+            workDir: workDirFor(context, projectPath), runId: runId ?? null, verify: verifyOptions(),
+        }, token));
+    if (result.status === 'success') {
+        output.appendLine(`>>> ${describeVerification(result.result)}`);
     }
     return result;
 }
