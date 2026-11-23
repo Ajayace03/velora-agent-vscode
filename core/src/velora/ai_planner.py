@@ -175,6 +175,10 @@ def ai_plan(analysis: ProjectAnalysis, layout: Layout, metadata: dict) -> tuple[
         return build_plan(analysis, layout, source="offline"), [
             f"The AI's plan could not be used ({type(e).__name__}). Used the offline plan instead."]
     notes = []
+    assignments, flattened = _drop_single_module_folders(assignments, analysis, layout)
+    if flattened:
+        notes.append(f"Kept single-module folders flat ({', '.join(flattened)}): a package for one module "
+                     "adds a level without grouping anything.")
     missing = [g.id for g in request.groups if g.id not in assignments]
     if missing:
         notes.append(f"The AI did not place {', '.join(missing)}; placed by the offline rules.")
@@ -188,6 +192,26 @@ def ai_plan(analysis: ProjectAnalysis, layout: Layout, metadata: dict) -> tuple[
         if _file_folder_clashes(plan.file_mapping):
             return build_plan(analysis, layout, source="offline"), notes + ["Used the offline plan instead."]
     return plan, notes
+
+
+MIN_MODULES_PER_FOLDER = 2
+
+
+def _drop_single_module_folders(assignments: dict[str, tuple[str, str]], analysis: ProjectAnalysis,
+                                layout: Layout) -> tuple[dict[str, tuple[str, str]], list[str]]:
+    """AI folders (below the code root) that would hold fewer than two library modules
+    are dropped; those groups go to the code root like any small group."""
+    code_root = code_root_for(layout.rules)
+    entry = _entry_folder(layout.rules.persona)
+    library = library_modules(layout.groups, layout.rules, analysis)
+    per_folder: dict[str, int] = {}
+    for gid, (folder, _) in assignments.items():
+        per_folder[folder] = per_folder.get(folder, 0) + len(library.get(gid, []))
+    small = {f for f, n in per_folder.items()
+             if n < MIN_MODULES_PER_FOLDER and f not in (code_root, entry) and f.startswith(code_root + "/")}
+    kept = {gid: (code_root, "Application code.") if folder in small else (folder, reason)
+            for gid, (folder, reason) in assignments.items()}
+    return kept, sorted(small)
 
 
 def _file_folder_clashes(mapping: dict[str, str]) -> set[str]:

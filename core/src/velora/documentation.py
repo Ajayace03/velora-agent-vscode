@@ -197,7 +197,6 @@ class MissingFileGenerator:
         print("🔧 Generating missing core files...")
 
         self._generate_init_files()
-        self._generate_main_file()
         self._generate_gitignore()
 
         print("✅ Missing files generated.")
@@ -219,35 +218,6 @@ class MissingFileGenerator:
             if not init_path.exists():
                 init_path.write_text(f'"""{folder.name} package."""\n', encoding='utf-8')
                 print(f"Created: {init_path.relative_to(self.project_root).as_posix()}")
-
-    def _generate_main_file(self):
-        """Generate main.py if no clear entry point exists."""
-        if self.analysis['entry_points']:
-            return  # Already has entry points
-
-        main_path = self.project_root / 'main.py'
-        if main_path.exists():
-            return
-
-        content = '''"""Main application entry point.
-
-This file was auto-generated. Modify as needed for your application.
-"""
-
-
-def main():
-    """Main application function."""
-    print("Hello from your restructured project!")
-    print("This is an auto-generated main file.")
-
-    # TODO: Add your main application logic here
-
-
-if __name__ == "__main__":
-    main()
-'''
-        main_path.write_text(content, encoding='utf-8')
-        print("Created: main.py")
 
     def _generate_gitignore(self):
         """Generate .gitignore file."""
@@ -344,7 +314,7 @@ class DocumentationAgent:
         for entry in self.analysis['entry_points'][:5]:
             module = module_name_for(entry)
             commands.append(f"python -m {module}" if module else f"python {entry}")
-        return "\n".join(commands) or "python main.py"
+        return "\n".join(commands) or "# no entry points found: see PROJECT_WORKFLOW.md for the modules"
 
     def _generate_tree_structure(self, limit: int = 40) -> str:
         """Generate an indented tree of the project structure (first `limit` lines)."""

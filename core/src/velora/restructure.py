@@ -43,7 +43,7 @@ def generate_ai_structure(analysis, persona: str, project_root: Path, metadata: 
     plan, notes = plan_with_ai(analysis, layout, metadata)
     for note in notes:
         print(f"ℹ️ {note}")
-    return plan.as_dict()
+    return {**plan.as_dict(), "notes": list(notes)}   # shown on the review screen
 
 def validate_file_mapping(file_mapping: dict, discovered_files: list, output_root: Path):
     """
@@ -294,7 +294,7 @@ def plan_phase2(work_dir: Path, output_root: Path, offline: bool = False,
         return None
     plan["file_mapping"] = file_mapping
     plan["warnings"] = data_path_warnings(file_mapping, analysis)
-    plan["notes"] = notes
+    plan["notes"] = plan.get("notes", []) + notes   # planner notes first, then validation
     info["plan_warnings"] = plan["warnings"]
     info["notes"] = notes
     if result_out is not None:

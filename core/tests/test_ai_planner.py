@@ -174,3 +174,41 @@ class BudgetTests(TempProject):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SingleModuleFolderTests(unittest.TestCase):
+    """An AI answer that gives every group its own folder (seen with GPT-4o mini on
+    fastapi_service) must not create one-module packages."""
+
+    def test_one_folder_per_group_is_flattened(self):
+        import os
+        import re
+        import shutil
+        import tempfile
+        from unittest import mock
+
+        from velora.pipeline import RunOptions, create_plan
+
+        def every_group_alone(prompt, schema):
+            if getattr(schema, "__name__", "") != "GroupPlan":
+                return "x"
+            ids = re.findall(r"^(g\d+) \|", prompt, flags=re.M)
+            return {"folders": [{"folder": f"src/fastapi_service/part_{gid}", "groups": [gid], "reason": "r"}
+                                for gid in ids]}
+
+        corpus = Path(__file__).resolve().parents[2] / "corpus"
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"GOOGLE_API_KEY": ""}):
+            shutil.copytree(corpus / "fastapi_service", Path(tmp) / "fastapi_service")
+            llm.configure(FakeProvider(every_group_alone))
+            try:
+                plan = create_plan(RunOptions(project_path=str(Path(tmp) / "fastapi_service"), persona="Developer",
+                                              pain_points="x", use_cases="y", work_dir=str(Path(tmp) / "work"),
+                                              max_tokens=0), lambda e: None)
+            finally:
+                llm.configure(None)
+        folders: dict[str, int] = {}
+        for dst in plan["fileMapping"].values():
+            if dst.endswith(".py") and dst.startswith("src/fastapi_service/part_"):
+                folders[dst.rsplit("/", 1)[0]] = folders.get(dst.rsplit("/", 1)[0], 0) + 1
+        self.assertTrue(all(n >= 2 for n in folders.values()), folders)
+        self.assertTrue(any("single-module" in note for note in plan["notes"]), plan["notes"])
