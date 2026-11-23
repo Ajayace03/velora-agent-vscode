@@ -19,7 +19,7 @@ from typing import Dict, List, Set, Tuple
 # -----------------------------------------------------------------------------
 # Configuration
 # -----------------------------------------------------------------------------
-AGENT_VERSION = "1.0.0"
+AGENT_VERSION = "1.1.1"
 API_KEY = os.getenv("GOOGLE_API_KEY")
 
 def _make_client():
@@ -37,6 +37,34 @@ def _make_client():
 
 CLIENT = _make_client()
 MODEL = "gemini-4-hydrogen"  # gemini-2.5-flash is rerouted by Google from 1 Dec 2026
+# If MODEL is still busy after the retries above, the next model is tried. Google
+# reroutes gemini-2.5-flash to gemini-3.5-flash-lite, so it is a safe stand-in.
+FALLBACK_MODELS = ["gemini-3.5-flash-lite"]
+BUSY_CODES = {429, 500, 502, 503, 504}
+
+
+def generate(contents, config=None):
+    """generate_content with MODEL, or with a fallback model while MODEL is busy."""
+    models = [MODEL] + FALLBACK_MODELS
+    for i, model in enumerate(models):
+        try:
+            kwargs = {"model": model, "contents": contents}
+            if config is not None:
+                kwargs["config"] = config
+            return CLIENT.models.generate_content(**kwargs)
+        except Exception as e:
+            if getattr(e, "code", None) in BUSY_CODES and i + 1 < len(models):
+                print(f"⚠️ {model} is busy right now; trying {models[i + 1]} instead...")
+                continue
+            raise
+
+
+def friendly_error(e) -> str:
+    """Google's busy/quota errors in plain words; anything else unchanged."""
+    if getattr(e, "code", None) in BUSY_CODES:
+        return (f"Google's Gemini service is too busy right now ({e.code}), even after retrying "
+                "and trying a second model. Wait a few minutes and run Velora again.")
+    return str(e)
 PHASE2_OUTPUT_ROOT = Path("./structured_project")
 PHASE1_METADATA_JSON = Path("phase1_metadata.json")
 
@@ -392,10 +420,10 @@ Output only the README content in Markdown format.
 """
         
         try:
-            response = CLIENT.models.generate_content(model=MODEL, contents=prompt)
+            response = generate(contents=prompt)
             return response.text.strip()
         except Exception as e:
-            print(f"❌ AI README generation failed: {e}")
+            print(f"❌ AI README generation failed: {friendly_error(e)}")
             return self._fallback_readme()
     
     def _generate_workflow_doc(self) -> str:
@@ -420,10 +448,10 @@ Output only the workflow document in Markdown format.
 """
         
         try:
-            response = CLIENT.models.generate_content(model=MODEL, contents=prompt)
+            response = generate(contents=prompt)
             return response.text.strip()
         except Exception as e:
-            print(f"❌ Workflow generation failed: {e}")
+            print(f"❌ Workflow generation failed: {friendly_error(e)}")
             return self._fallback_workflow()
     
     def _fallback_readme(self) -> str:
