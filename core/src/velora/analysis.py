@@ -22,7 +22,7 @@ _PATH_CALLS = {"open", "Path", "read_csv", "read_parquet", "read_excel", "read_j
                "read_feather", "read_pickle", "load", "loadtxt", "genfromtxt", "imread", "to_csv",
                "to_parquet", "savefig", "load_workbook", "connect"}
 # Calls whose first string argument names a module.
-_MODULE_STRING_CALLS = {"patch", "import_module", "reload", "find_spec"}
+_MODULE_STRING_CALLS = {"patch", "dict", "import_module", "reload", "find_spec"}  # dict: mock.patch.dict
 _STDLIB = set(sys.stdlib_module_names) | {"__future__"}
 
 FRAMEWORK_IMPORTS = {

@@ -11,10 +11,13 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 import sys
 from pathlib import Path
 
 from velora import llm
+from velora.common import user_code_env
+from velora.verify.runtime import copy_tree
 from velora.generate import GenerateOptions, GenerationContext, fill_description, generate_project_files
 from velora.docs_writer import (
     DOCS_EXPECTED_OUTPUT, DOCS_THINKING, DocsContext, DocsProse, build_context, render_readme,
@@ -414,28 +417,39 @@ class SmokeTestSuite:
         return issues
 
     def _test_entry_points(self) -> list[str]:
-        """Run each entry point for up to 10 seconds and report failures."""
+        """Run each entry point for up to 10 seconds and report failures. They run on a
+        scratch copy (whatever they write never reaches the project or a git commit)
+        and without Velora's API keys in their environment."""
         issues = []
-        for entry_point in self.analysis['entry_points']:
-            # Imports are rooted at the project folder and at src/ (src layout), so run
-            # entry points as modules from the root with src/ on the path — what
-            # `pip install -e .` gives users.
-            module = module_name_for(entry_point)
-            command = [sys.executable, '-m', module] if module else [sys.executable, str(self.project_root / entry_point)]
-            env = dict(os.environ)
-            src = self.project_root / 'src'
-            if src.is_dir():
-                env['PYTHONPATH'] = os.pathsep.join(filter(None, [str(src), env.get('PYTHONPATH', '')]))
-            try:
-                result = subprocess.run(command, capture_output=True, text=True, timeout=10,
-                                        cwd=self.project_root, stdin=subprocess.DEVNULL, env=env)
-                if result.returncode != 0:
-                    last_error = (result.stderr.strip().splitlines() or [""])[-1]
-                    issues.append(f"Entry point {entry_point} failed with return code {result.returncode}: {last_error}")
-            except subprocess.TimeoutExpired:
-                print(f"ℹ️ {entry_point} was still running after 10 seconds; stopped it (not counted as a failure).")
-            except Exception as e:
-                issues.append(f"Could not execute {entry_point}: {e}")
+        with tempfile.TemporaryDirectory(prefix="velora-entry-") as scratch:
+            tree = Path(scratch) / "project"
+            copy_tree(self.project_root, [p.relative_to(self.project_root).as_posix()
+                                          for p in iter_project_files(self.project_root)], tree)
+            for entry_point in self.analysis['entry_points']:
+                issues += self._run_entry_point(tree, entry_point)
+        return issues
+
+    def _run_entry_point(self, tree: Path, entry_point: str) -> list[str]:
+        issues = []
+        # Imports are rooted at the project folder and at src/ (src layout), so run
+        # entry points as modules from the root with src/ on the path — what
+        # `pip install -e .` gives users.
+        module = module_name_for(entry_point)
+        command = [sys.executable, '-m', module] if module else [sys.executable, str(tree / entry_point)]
+        env = user_code_env()
+        src = tree / 'src'
+        if src.is_dir():
+            env['PYTHONPATH'] = os.pathsep.join(filter(None, [str(src), env.get('PYTHONPATH', '')]))
+        try:
+            result = subprocess.run(command, capture_output=True, text=True, timeout=10,
+                                    cwd=tree, stdin=subprocess.DEVNULL, env=env)
+            if result.returncode != 0:
+                last_error = (result.stderr.strip().splitlines() or [""])[-1]
+                issues.append(f"Entry point {entry_point} failed with return code {result.returncode}: {last_error}")
+        except subprocess.TimeoutExpired:
+            print(f"ℹ️ {entry_point} was still running after 10 seconds; stopped it (not counted as a failure).")
+        except Exception as e:
+            issues.append(f"Could not execute {entry_point}: {e}")
         return issues
 
     def _test_required_files(self) -> list[str]:

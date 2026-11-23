@@ -20,6 +20,7 @@ from velora.health import format_report as format_health
 from velora.health import health_report
 from velora.ai_planner import ai_plan as plan_with_ai
 from velora.planner import data_path_warnings, offline_plan, prepare_layout
+from velora.common import without_keywords
 from velora.common import (
     AGENT_VERSION, PHASE1_METADATA_FILE, add_location_args,
     module_names_for_existing, resolve_locations,
@@ -84,6 +85,10 @@ def validate_file_mapping(file_mapping: dict, discovered_files: list, output_roo
             notes.append(f"Ignoring a file the AI plan made up: {src}")
             continue
         safe = safe_destination(dst)
+        if safe is not None and without_keywords(safe) != safe:
+            notes.append(f"'{safe}' uses a Python keyword as a name, so it could not be imported; "
+                         f"using '{without_keywords(safe)}'.")
+            safe = without_keywords(safe)
         if safe is None:
             notes.append(f"Rejected unsafe destination '{dst}' for {src}; keeping its original path.")
         elif not claim(src, safe):

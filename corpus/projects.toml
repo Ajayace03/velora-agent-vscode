@@ -1,0 +1,62 @@
+# Evaluation corpus manifest: the persona each project is restructured with.
+# `velora eval` runs every project listed here (plus a generated 700+ file repository).
+
+[flat_scripts]
+persona = "Student"
+covers = "Loose student scripts at the root (runnable)"
+
+[data_science]
+persona = "Data Scientist"
+covers = "Pipeline scripts, notebooks, CSVs and a model file at the root"
+
+[package_app]
+persona = "Developer"
+covers = "An existing package with relative imports and tests"
+
+[flask_api]
+persona = "Developer"
+covers = "A Flask API split across loose modules, templates and static files"
+
+[django_site]
+persona = "Developer"
+covers = "A Django project whose packages must stay in place"
+
+[src_cycle]
+persona = "Developer"
+covers = "Code in src/ imported as `src.x`, with a circular import"
+
+[fastapi_service]
+persona = "Developer"
+covers = "A FastAPI service: routers, models, settings from environment variables"
+
+[research_code]
+persona = "Researcher"
+covers = "Experiments sharing loaders and stats helpers, data next to the code"
+
+[notebooks_heavy]
+persona = "Data Scientist"
+covers = "Notebooks importing local helper modules, with magics"
+
+[cli_tool]
+persona = "Developer"
+covers = "An argparse CLI with tests that patch modules by name (mock.patch strings)"
+
+[existing_errors]
+persona = "Developer"
+covers = "A syntax error, an unresolved import, a missing name and a failing test already there"
+
+[streamlit_dashboard]
+persona = "Developer"
+covers = "A Streamlit app reading a CSV by relative path"
+
+[mixed_packages]
+persona = "Developer"
+covers = "Two packages, loose modules, `import pkg.mod` without alias, mock.patch strings"
+
+[sibling_scripts]
+persona = "Student"
+covers = "Scripts in a folder importing their siblings (script-directory imports)"
+
+[ml_pipeline]
+persona = "Data Scientist"
+covers = "Train/predict scripts, a JSON config read by relative path, environment variables"

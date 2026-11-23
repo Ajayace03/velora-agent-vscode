@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from velora import llm
 from velora.analysis import ProjectAnalysis
+from velora.common import importable_name
 from velora.grouping import Group
 from velora.planner import (
     Layout, Plan, _entry_folder, build_plan, code_root_for, library_modules, needs_folder_decisions,
@@ -126,7 +127,7 @@ def _clean_folder(folder: str, code_root: str, entry_folder: str | None) -> str 
             continue
         if part[0].isdigit():
             part = f"m_{part}"
-        parts.append(part)
+        parts.append(importable_name(part))
     path = "/".join(parts)
     if entry_folder and path == entry_folder:
         return path

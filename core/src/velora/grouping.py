@@ -11,6 +11,7 @@ from pathlib import PurePosixPath
 
 import networkx as nx
 
+from velora.common import importable_name
 from velora.analysis import ProjectAnalysis
 
 # Words in module names mapped to a folder name for the group.
@@ -78,10 +79,10 @@ def label_for(modules: list[str], analysis: ProjectAnalysis) -> str:
     tokens = Counter(t for stem in stems for t in set(_tokens(stem)) if t not in _NOISE)
     shared = [t for t, n in tokens.most_common() if n >= 2 and t.isidentifier()]
     if shared:
-        return shared[0]
+        return importable_name(shared[0])   # a group of import_*.py modules must not become `import/`
     central = max(modules, key=lambda m: (len(analysis.importers(m)), -len(m), m))
     stem = PurePosixPath(central).stem.lower()
-    return stem if stem.isidentifier() else "core"
+    return importable_name(stem) if stem.isidentifier() else "core"
 
 
 def group_modules(analysis: ProjectAnalysis, loose: list[str]) -> list[Group]:

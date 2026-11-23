@@ -8,6 +8,7 @@
     velora history   list runs
     velora mcp       MCP server over stdio, for AI agents (zero Velora tokens)
     velora estimate  expected AI tokens (no AI calls)
+    velora eval      evaluate models on the corpus
 """
 from __future__ import annotations
 
@@ -162,6 +163,15 @@ def main(argv: list[str] | None = None) -> None:
     est.add_argument("--pain-points", default="")
     est.add_argument("--use-cases", default="")
 
+    ev = commands.add_parser("eval", help="Evaluate models on the corpus (success rates, tokens, time).",
+                             formatter_class=argparse.RawTextHelpFormatter)
+    ev.add_argument("--corpus", required=True, help="Folder of projects (with projects.toml).")
+    ev.add_argument("--model", action="append", default=[],
+                    help="offline, gemini:<model> or openai:<model>@<base url> (repeatable; default offline).")
+    ev.add_argument("--large", type=int, default=700, help="Files in the generated large project (0 = skip).")
+    ev.add_argument("--project", action="append", default=[], help="Only these corpus projects (repeatable).")
+    ev.add_argument("--no-tests", action="store_true", help="Do not run the projects' tests.")
+    ev.add_argument("--out", help="Folder for report.json and report.md (default: print the Markdown).")
     commands.add_parser("rpc", help="Serve JSON-RPC over stdio (used by the editor extension).")
     commands.add_parser("mcp", help="Serve MCP over stdio, for AI agents (Cursor, Copilot, Claude Code, ...).")
     commands.add_parser("version", help="Print the version.")
@@ -170,6 +180,21 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "version":
         print(__version__)
         return
+    if args.command == "eval":
+        from velora.evaluation import markdown_report, run_eval
+        report = run_eval(args.corpus, args.model or ["offline"], args.large, not args.no_tests, args.project or None,
+                          progress=lambda line: print(line, file=sys.stderr, flush=True))
+        markdown = markdown_report(report)
+        if args.out:
+            from pathlib import Path
+            out = Path(args.out)
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "report.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
+            (out / "report.md").write_text(markdown, encoding="utf-8")
+            print(f"Wrote {out / 'report.md'} and report.json")
+        else:
+            print(markdown)
+        sys.exit(0 if all(all(m["targets_met"].values()) for m in report["models"]) else 1)
     if args.command == "rpc":
         from velora.rpc import serve_stdio
         serve_stdio()

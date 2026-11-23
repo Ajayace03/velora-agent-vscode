@@ -113,3 +113,41 @@ class ProjectCopyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ModuleStringTests(unittest.TestCase):
+    """Module names inside strings follow the move (found by the M7 evaluation)."""
+
+    def test_patch_and_import_module_strings(self):
+        code, t = py('from unittest import mock\nimport importlib\n\n'
+                     'with mock.patch("features.build") as b, mock.patch.dict("features.CACHE", {}):\n    pass\n'
+                     'importlib.import_module("load")\nmock.patch("os.path.join")\nmock.patch(".relative")\n'
+                     'dict("features")\nmock.patch(target="features.x")\n', path="tests/test_x.py")
+        self.assertIn('mock.patch("app.features.build")', code)
+        self.assertIn('mock.patch.dict("app.features.CACHE", {})', code)
+        self.assertIn('importlib.import_module("app.load")', code)
+        self.assertIn('mock.patch("os.path.join")', code)       # not a project module
+        self.assertIn('mock.patch(".relative")', code)
+        self.assertIn('dict("features")', code)                 # the builtin dict, not patch.dict
+        self.assertIn('target="features.x"', code)              # keyword arguments are left alone
+        self.assertEqual(sorted(t.module_rewrites), [("features.CACHE", "app.features.CACHE"),
+                                                     ("features.build", "app.features.build"), ("load", "app.load")])
+
+
+class KeywordNameTests(unittest.TestCase):
+    def test_destinations_never_use_python_keywords(self):
+        from velora.common import without_keywords
+        from velora.grouping import label_for
+        from velora.restructure import validate_file_mapping
+        self.assertEqual(without_keywords("src/pkg/import/import_1.py"), "src/pkg/import_/import_1.py")
+        self.assertEqual(without_keywords("src/class.py"), "src/class_.py")
+        self.assertEqual(without_keywords("data/import/x.csv"), "data/import/x.csv")
+        with tempfile.TemporaryDirectory() as tmp:
+            clean, notes = validate_file_mapping({"a.py": "src/pkg/import/a.py"}, ["a.py"], Path(tmp))
+        self.assertEqual(clean, {"a.py": "src/pkg/import_/a.py"})
+        self.assertIn("keyword", notes[0])
+
+        class NoImports:
+            def importers(self, path):
+                return set()
+        self.assertEqual(label_for(["import_0.py", "import_1.py"], NoImports()), "import_")

@@ -4,6 +4,8 @@
 # Requires Python 3.11+ (the oldest version still receiving security updates).
 # AI calls live in velora.llm; this module has no model or SDK code.
 import hashlib
+import keyword
+import os
 import re
 import tempfile
 from collections.abc import Iterable, Iterator
@@ -87,6 +89,37 @@ def import_package_parts(rel_path: str) -> list[str]:
     """The package a file belongs to, as module-name parts (source root stripped)."""
     parts = rel_path.split("/")[:-1]
     return parts[1:] if parts and parts[0] in SOURCE_ROOTS else parts
+
+
+# Secrets Velora itself holds (put in its environment by the editor extension). They are
+# removed before the project's own code runs (smoke tests, pytest, entry points).
+SECRET_ENV_LIST = "VELORA_SECRET_ENV"
+ALWAYS_SECRET = ("VELORA_OPENAI_API_KEY",)
+
+
+def user_code_env(extra: dict | None = None) -> dict:
+    """The environment for running the project's code: Velora's secrets removed."""
+    env = dict(os.environ)
+    names = set(ALWAYS_SECRET) | {n.strip() for n in env.get(SECRET_ENV_LIST, "").split(",") if n.strip()}
+    for name in names | {SECRET_ENV_LIST}:
+        env.pop(name, None)
+    env.update(extra or {})
+    return env
+
+
+def importable_name(name: str) -> str:
+    """A folder/module name Python can import: keywords get PEP 8's trailing underscore
+    (`import` -> `import_`, `class` -> `class_`)."""
+    return f"{name}_" if keyword.iskeyword(name) else name
+
+
+def without_keywords(rel_path: str) -> str:
+    """A .py destination whose folders and file name are all importable names."""
+    if not rel_path.endswith(".py"):
+        return rel_path
+    *folders, leaf = rel_path.split("/")
+    stem = leaf[:-3]
+    return "/".join([importable_name(f) for f in folders] + [importable_name(stem) + ".py"])
 
 
 def strip_url_credentials(text: str) -> str:

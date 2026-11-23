@@ -2,6 +2,12 @@
 
 The Python core of [Velora](../extension/README.md): it restructures a Python project, rewrites its imports, generates missing files and documentation, and verifies the result. The editor extension runs it over JSON-RPC; it also works on its own from a terminal.
 
+## Install
+
+```bash
+pip install velora-agent        # Python 3.11+
+```
+
 ## Usage
 
 ```bash
@@ -17,6 +23,7 @@ velora verify --project-path path/to/project --run-tests                # check 
 velora history --project-path path/to/project
 velora rpc                           # JSON-RPC over stdio (used by the extension)
 velora mcp                           # MCP server over stdio, for AI agents (zero Velora tokens)
+velora eval --corpus ../corpus --model offline --model gemini:gemini-4-hydrogen   # compare models
 velora version
 ```
 
@@ -54,6 +61,7 @@ uv pip compile pyproject.toml --universal --python-version 3.11 --generate-hashe
 | `verify/` | Checks run on the original (baseline) and the result: built-in syntax/imports/names, ruff, pyright, opt-in import smoke test and pytest; only new findings count |
 | `repair.py` | Fixes imports the restructure broke: local lookups first, then one AI call choosing between candidates |
 | `generate/` | Project files from templates (pyproject, CI, pre-commit, .env.example, AGENTS.md, MIGRATION.md, smoke test) and local dependency detection |
+| `evaluation.py` | `velora eval`: runs the corpus (and a generated 700-file repository) per model; success rates, tokens, time; recommends the default |
 | `mcp_server.py` | MCP server: velora_analyze / plan / apply / verify / undo / history |
 | `host.py` | Host-agent mode: the calling agent answers the planning prompt instead of a model |
 | `verification.py` | Baseline, verify, repair and report, used by `apply_plan` and `velora verify` |

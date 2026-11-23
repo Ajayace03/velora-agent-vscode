@@ -15,7 +15,7 @@ import sys
 import xml.etree.ElementTree as ET  # our own pytest report; expat never loads external entities
 from pathlib import Path
 
-from velora.common import module_name_for, module_names_for_existing
+from velora.common import module_name_for, module_names_for_existing, user_code_env
 from velora.verify.model import ERROR, CheckRun, Finding
 
 SKIP_MODULES = {"setup", "conftest", "noxfile", "fabfile", "manage", "__main__"}
@@ -70,7 +70,7 @@ def copy_tree(root: Path, files: list[str], dest: Path) -> list[str]:
 
 
 def _env(tree: Path) -> dict:
-    env = dict(os.environ)
+    env = user_code_env()   # the project's code never sees Velora's API keys
     paths = [str(tree)] + ([str(tree / "src")] if (tree / "src").is_dir() else [])
     env["PYTHONPATH"] = os.pathsep.join(paths + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else []))
     env["PYTHONDONTWRITEBYTECODE"] = "1"

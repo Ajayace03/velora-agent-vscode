@@ -21,6 +21,9 @@ from libcst.helpers import get_full_name_for_node
 
 from velora.common import import_package_parts, module_name_for, module_names_for_existing
 
+# Calls whose first string argument names a module (or something inside one).
+MODULE_STRING_CALLS = {"patch", "dict", "import_module", "reload", "find_spec"}
+
 # Config files whose text may name moved files or modules.
 CONFIG_FILE_NAMES = {"pyproject.toml", "setup.cfg", "setup.py", "tox.ini", "makefile", "dockerfile",
                      "procfile", "docker-compose.yml", "docker-compose.yaml", "noxfile.py",
@@ -92,6 +95,7 @@ class ImportRefactorTransformer(cst.CSTTransformer):
         self.attribute_renames: dict[str, str] = {}   # `import a.b` -> uses of a.b.* become new.b.*
         self.warnings: list[str] = []
         self.data_rewrites: list[tuple[str, str]] = []
+        self.module_rewrites: list[tuple[str, str]] = []   # module names in mock.patch(...) etc.
 
     def _absolute_candidates(self, name: str):
         """Old dotted names an absolute import could refer to.
@@ -133,6 +137,42 @@ class ImportRefactorTransformer(cst.CSTTransformer):
             if full in self.attribute_renames:
                 return _dotted_node(self.attribute_renames[full])
         return updated_node
+
+    # --- module names in strings: mock.patch("pkg.mod.x"), import_module("pkg.mod") -----
+    def module_string(self, value: str) -> str | None:
+        """The new spelling of a dotted name that starts with a moved module, or None."""
+        if not value or value.startswith(".") or not all(p.isidentifier() for p in value.split(".")):
+            return None
+        parts = value.split(".")
+        for i in range(len(parts), 0, -1):
+            prefix = ".".join(parts[:i])
+            new = next((self.module_mapping[c] for c in self._absolute_candidates(prefix) if c in self.module_mapping), None)
+            if new is not None:
+                result = ".".join([new] + parts[i:])
+                return result if result != value else None
+        return None
+
+    def leave_Call(self, original_node: cst.Call, updated_node: cst.Call) -> cst.Call:
+        name = get_full_name_for_node(updated_node.func) or ""
+        last = name.rsplit(".", 1)[-1]
+        if last not in MODULE_STRING_CALLS or (last == "dict" and not name.endswith("patch.dict")):
+            return updated_node
+        if not updated_node.args or updated_node.args[0].keyword is not None:
+            return updated_node
+        arg = updated_node.args[0]
+        if not isinstance(arg.value, cst.SimpleString):
+            return updated_node
+        try:
+            value = arg.value.evaluated_value
+        except Exception:  # noqa: BLE001 - unusual escapes: leave alone
+            return updated_node
+        new = self.module_string(value) if isinstance(value, str) else None
+        if new is None:
+            return updated_node
+        quote = arg.value.quote
+        literal = arg.value.with_changes(value=f"{arg.value.prefix}{quote}{new}{quote}")
+        self.module_rewrites.append((value, new))
+        return updated_node.with_changes(args=[arg.with_changes(value=literal), *updated_node.args[1:]])
 
     # --- data-file paths in string literals --------------------------------------------
     def leave_SimpleString(self, original_node: cst.SimpleString, updated_node: cst.SimpleString):

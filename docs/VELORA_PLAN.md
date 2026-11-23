@@ -1,6 +1,6 @@
 # Velora 2.0 — Product & Architecture Proposal
 
-> **Status:** Proposal · **Date:** 22 November 2026 · **Target:** one complete release ("Velora 2.0"), shipped only when every part below is finished and verified.
+> **Status:** Implemented (milestones M0–M7 on branch `velora-2.0`); awaiting the manual editor checklist, the real-model evaluation and publishing ([docs/RELEASE.md](RELEASE.md)). Deviations from this proposal are marked **As built** where they occur. · **Proposed:** 22 November 2026 · **Target:** one complete release ("Velora 2.0").
 
 Velora turns a messy Python project into a clean, documented, working one. It **restructures, documents and generates files** — it does not write application code. This proposal describes what Velora 2.0 is, how it works internally, which tools it uses, how it keeps AI token usage minimal, and how it runs in VS Code, Cursor and every other VS Code–based editor.
 

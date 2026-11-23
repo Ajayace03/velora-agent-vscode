@@ -371,3 +371,18 @@ class PipelineVerifyTests(TempCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ModuleStringCheckTests(TempCase):
+    def test_a_patch_string_that_stops_resolving_is_new(self):
+        original, result = self.base / "original", self.base / "result"
+        write_files(original, {"jobs.py": "def run(): pass\n",
+                               "test_jobs.py": "from unittest import mock\n\nmock.patch('jobs.run')\n"})
+        write_files(result, {"src/app/jobs.py": "def run(): pass\n",
+                             "tests/test_jobs.py": "from unittest import mock\n\nmock.patch('jobs.run')\n"})
+        mapping = {"jobs.py": "src/app/jobs.py", "test_jobs.py": "tests/test_jobs.py"}
+        before = baseline(original, OFF, self.base / "scratch", [], sys.executable)
+        report, _, _ = verify_result(result, before, mapping, OFF, self.base / "scratch", [], ["jobs"],
+                                     sys.executable, True, allow_repair=False)
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["newProblems"][0]["code"], "unresolved-module-string")

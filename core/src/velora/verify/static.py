@@ -65,6 +65,23 @@ def check_imports(analysis: ProjectAnalysis, expected: dict[str, set[str]] | Non
                     "imports", "unresolved-import", path, ref.line,
                     f"{path}:{ref.line}: '{written}'{names} does not resolve to a project module",
                     symbol=written))
+    # Module names in strings (mock.patch("pkg.mod.x"), import_module("pkg.mod")).
+    for path, facts in sorted(analysis.modules.items()):
+        for value in facts.module_strings:
+            if value.startswith(".") or not all(p.isidentifier() for p in value.split(".")):
+                continue
+            key = f"str:{value}"
+            parts = value.split(".")
+            found = analysis.index is not None and any(
+                analysis.index.resolve(path, ImportRef(".".join(parts[:i]), (), 0, 0))[0]
+                for i in range(len(parts), 0, -1))
+            if found:
+                resolved.setdefault(path, []).append(key)
+            elif key in expected.get(path, ()):
+                run.findings.append(Finding(
+                    "imports", "unresolved-module-string", path, 0,
+                    f"{path}: the module named in the string '{value}' (mock.patch, import_module...) no longer exists",
+                    symbol=key))
     run.data = {"resolved": {p: sorted(set(v)) for p, v in resolved.items()}}
     return run
 

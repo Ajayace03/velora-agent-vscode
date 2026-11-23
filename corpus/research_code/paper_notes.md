@@ -1,0 +1,3 @@
+# Notes
+
+Trials look noisy.
