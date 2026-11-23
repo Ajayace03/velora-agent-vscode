@@ -297,12 +297,13 @@ class DocumentationAgent:
     short AI call for prose (skipped offline or when it would exceed the token budget)."""
 
     def __init__(self, project_root: Path, analysis: dict, phase1_metadata: dict, project_name: str,
-                 offline: bool = False):
+                 offline: bool = False, prose: DocsProse | None = None):
         self.project_root = project_root
         self.analysis = analysis
         self.phase1_metadata = phase1_metadata
         self.project_name = project_name
         self.offline = offline
+        self.given_prose = prose      # written by the calling agent (MCP host mode): no AI call
         self.prose: DocsProse | None = None
 
     LINKS = (("MIGRATION.md", "where every moved file went, and the new import names"),
@@ -319,8 +320,8 @@ class DocumentationAgent:
     def generate_documentation(self):
         print("📝 Generating README and workflow documentation...")
         ctx = self.context()
-        prose = None
-        if not self.offline:
+        prose = self.given_prose
+        if prose is None and not self.offline:
             try:
                 prose = llm.complete(build_docs_prompt(ctx), schema=DocsProse, thinking=DOCS_THINKING,
                                      expected_output=DOCS_EXPECTED_OUTPUT, step="Documentation").parsed
@@ -329,7 +330,8 @@ class DocumentationAgent:
         self.prose = prose
         self._write_readme(render_readme(ctx, prose))
         self._write_workflow_doc(render_workflow(ctx, prose))
-        print("✅ Documentation generated" + (" (with AI prose)." if prose else " (from templates)."))
+        source = " (with your prose)." if self.given_prose else " (with AI prose)." if prose else " (from templates)."
+        print("✅ Documentation generated" + source)
 
     def _run_instructions(self) -> str:
         commands = []
@@ -464,7 +466,7 @@ def _read_requirements(project_root: Path) -> list[str]:
 def execute_phase3(work_dir: Path, output_root: Path, run_entry_points: bool = False,
                    issues_out: list[str] | None = None, offline: bool = False,
                    generation: GenerationContext | None = None, generate: GenerateOptions | None = None,
-                   generated_out: list[dict] | None = None) -> bool:
+                   generated_out: list[dict] | None = None, prose: DocsProse | None = None) -> bool:
     """
     Executes the core logic of Phase 3 on the restructured project in output_root.
     Returns True if documentation was generated; smoke-test issues are printed and
@@ -511,7 +513,7 @@ def execute_phase3(work_dir: Path, output_root: Path, run_entry_points: bool = F
         generated_out.extend(generated)
 
     # Step 3: Generate comprehensive documentation
-    docs = DocumentationAgent(output_root, analysis, phase1_metadata, project_name, offline)
+    docs = DocumentationAgent(output_root, analysis, phase1_metadata, project_name, offline, prose)
     docs.generate_documentation()
     if any(g["path"] == "pyproject.toml" and g["status"] == "created" for g in generated):
         fill_description(output_root, docs.prose.description if docs.prose else None)

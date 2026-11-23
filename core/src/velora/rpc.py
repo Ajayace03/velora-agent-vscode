@@ -87,6 +87,8 @@ class RpcServer:
         self._out = stdout
         self._lock = threading.Lock()
         self._running = True
+        self._next_id = 0
+        self._deferred: list[str] = []   # client messages that arrived during a core->client request
 
     # --- transport -------------------------------------------------------------
     def send(self, message: dict) -> None:
@@ -105,10 +107,35 @@ class RpcServer:
             message["result"] = result
         self.send(message)
 
+    def request_client(self, method: str, params: dict) -> dict:
+        """Sends a request to the client (the extension) and waits for its answer.
+        Used for the editor's models (`llm/complete`). Other client messages that
+        arrive meanwhile are handled afterwards."""
+        self._next_id += 1
+        request_id = f"core-{self._next_id}"
+        self.send({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
+        for line in self._in:
+            try:
+                message = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(message, dict) and message.get("id") == request_id and "method" not in message:
+                if "error" in message:
+                    raise ProviderError(str((message["error"] or {}).get("message") or "The editor's model failed."))
+                return message.get("result") or {}
+            self._deferred.append(line)
+        raise ProviderError("The editor closed the connection.")
+
     # --- methods ---------------------------------------------------------------
     def _initialize(self, params: dict) -> dict:
         llm.configure(None)
-        llm.configure_from_env(model=params.get("model") or None)
+        provider = params.get("provider") or None
+        if provider == "editor":
+            from velora.providers.editor import EditorProvider
+            llm.configure(EditorProvider(self.request_client, params.get("model") or ""))
+        else:
+            llm.configure_from_env(model=params.get("model") or None, provider=provider,
+                                   base_url=params.get("baseUrl") or None)
         return {"name": "velora", "version": __version__, "python": platform.python_version(),
                 "protocolVersion": PROTOCOL_VERSION, "model": llm.describe()}
 
@@ -250,6 +277,8 @@ class RpcServer:
             for line in self._in:
                 if line.strip():
                     self.handle(line)
+                while self._deferred and self._running:
+                    self.handle(self._deferred.pop(0))
                 if not self._running:
                     break
         finally:

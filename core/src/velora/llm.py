@@ -34,13 +34,31 @@ def configure(provider: ModelProvider | None) -> None:
     _provider = provider
 
 
-def configure_from_env(model: str | None = None) -> None:
-    """Configures the Gemini provider from GOOGLE_API_KEY (and VELORA_MODEL), if a key is set."""
+OPENAI_NAMES = ("openai", "openaiCompatible", "openai-compatible")
+
+
+def configure_from_env(model: str | None = None, provider: str | None = None, base_url: str | None = None) -> None:
+    """Configures a provider from the environment, if it has what it needs.
+
+    VELORA_PROVIDER picks it: "gemini" (default; GOOGLE_API_KEY, VELORA_MODEL) or
+    "openaiCompatible" (VELORA_OPENAI_BASE_URL, VELORA_MODEL, and VELORA_OPENAI_API_KEY or
+    OPENAI_API_KEY when the server needs a key). "offline" configures nothing."""
+    provider = provider or os.getenv("VELORA_PROVIDER") or "gemini"
+    model = model or os.getenv("VELORA_MODEL") or ""
+    if provider == "offline":
+        return
+    if provider in OPENAI_NAMES:
+        base_url = base_url or os.getenv("VELORA_OPENAI_BASE_URL") or ""
+        if base_url and model:
+            from velora.providers.openai_compat import OpenAICompatibleProvider
+            api_key = os.getenv("VELORA_OPENAI_API_KEY") or os.getenv("OPENAI_API_KEY")
+            configure(OpenAICompatibleProvider(base_url, model, api_key))
+        return
     api_key = os.getenv("GOOGLE_API_KEY")
     if not api_key:
         return
     from velora.providers.gemini import GeminiProvider
-    configure(GeminiProvider(api_key=api_key, model=model or os.getenv("VELORA_MODEL") or ""))
+    configure(GeminiProvider(api_key=api_key, model=model))
 
 
 def is_configured() -> bool:

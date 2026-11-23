@@ -6,6 +6,7 @@
     velora undo      undo the last run (or --run-id)
     velora verify    check the last run's result again (exit code 0 = no new problems)
     velora history   list runs
+    velora mcp       MCP server over stdio, for AI agents (zero Velora tokens)
     velora estimate  expected AI tokens (no AI calls)
 """
 from __future__ import annotations
@@ -162,6 +163,7 @@ def main(argv: list[str] | None = None) -> None:
     est.add_argument("--use-cases", default="")
 
     commands.add_parser("rpc", help="Serve JSON-RPC over stdio (used by the editor extension).")
+    commands.add_parser("mcp", help="Serve MCP over stdio, for AI agents (Cursor, Copilot, Claude Code, ...).")
     commands.add_parser("version", help="Print the version.")
 
     args = parser.parse_args(argv)
@@ -171,6 +173,10 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "rpc":
         from velora.rpc import serve_stdio
         serve_stdio()
+        return
+    if args.command == "mcp":
+        from velora.mcp_server import serve_stdio as serve_mcp
+        serve_mcp()
         return
     if not args.project_path and not getattr(args, "work_dir", None):
         parser.error("--project-path is required")

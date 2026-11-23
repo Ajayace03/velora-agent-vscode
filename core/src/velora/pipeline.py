@@ -15,6 +15,8 @@ from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
+from pydantic import ValidationError
+
 from velora import llm
 from velora.analysis import analyze_project
 from velora.common import PERSONAS, resolve_locations
@@ -26,6 +28,7 @@ from velora import gitops
 from velora.restructure import (
     OUTPUT_MARKER, apply_phase2, plan_phase2, prepare_output_folder, validate_file_mapping,
 )
+from velora.docs_writer import DocsProse
 from velora.generate import GenerateOptions, GenerationContext
 from velora.rewrite import build_module_mapping
 from velora.verification import baseline as verify_baseline, print_report, verify_result
@@ -220,7 +223,7 @@ def _save_originals(project_root: Path, originals: Path, mode: str, old_paths: l
 def apply_plan(work_dir: Path, plan_id: str, emit: Emit, file_mapping: dict | None = None,
                mode: str = "copy", run_entry_points: bool | None = None,
                verify: VerifyOptions | dict | None = None,
-               generate: GenerateOptions | dict | None = None) -> dict:
+               generate: GenerateOptions | dict | None = None, docs_prose: dict | None = None) -> dict:
     """Applies a saved plan, optionally with the user's edited file mapping.
 
     copy: writes a fresh <project>/structured_project; the project is untouched.
@@ -242,6 +245,12 @@ def apply_plan(work_dir: Path, plan_id: str, emit: Emit, file_mapping: dict | No
         run_entry_points = options.run_entry_points
     verify_options = verify if isinstance(verify, VerifyOptions) else VerifyOptions.from_dict(verify)
     generate_options = generate if isinstance(generate, GenerateOptions) else GenerateOptions.from_dict(generate)
+    prose = None
+    if docs_prose is not None:   # documentation text from the calling agent (MCP host mode)
+        try:
+            prose = DocsProse.model_validate(docs_prose)
+        except ValidationError as e:
+            raise ValueError(f"docs does not match the DocsProse schema: {e.errors()[0].get('msg', e)}") from e
 
     if file_mapping is not None:  # the user edited the plan: check it again
         clean, notes = validate_file_mapping(file_mapping, list(record["plan"]["file_mapping"]), target_root)
@@ -301,7 +310,7 @@ def apply_plan(work_dir: Path, plan_id: str, emit: Emit, file_mapping: dict | No
             mode=mode, branch=run.get("branch"), original_branch=run.get("originalBranch"))
         return execute_phase3(work_dir, target_root, run_entry_points=run_entry_points,
                               issues_out=issues, offline=options.offline, generation=context,
-                              generate=generate_options, generated_out=generated)
+                              generate=generate_options, generated_out=generated, prose=prose)
 
     def verify_step() -> None:
         if before_runs is None:

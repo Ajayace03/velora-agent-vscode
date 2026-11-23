@@ -376,12 +376,14 @@ Exposes Velora to any AI agent. Tools are local and deterministic; the agent doe
 
 | Tool | Input | Output |
 |---|---|---|
-| `velora_analyze` | `projectPath`, `persona?` | Compact summary (the Call 1 input), health score |
-| `velora_validate_plan` | `PlanResponse` JSON | Expanded per-file plan + problems |
-| `velora_apply` | plan, `mode` (`copy` / `git-branch`) | Run ID, files changed |
-| `velora_verify` | run ID | Verification report |
-| `velora_generate` | run ID, `DocsProse?` | Generated files list |
-| `velora_undo` | run ID | Result |
+| `velora_analyze` | `projectPath`, `persona?`, `goals?` | Plan summary, health score, git state, the compact planning prompt + answer schema, docs schema |
+| `velora_plan` | `projectPath`, `folders` (the agent's answer) | Validated plan (same rules as Velora's AI planner) |
+| `velora_apply` | `planId`, `mode` (`copy` / `git`), `fileMapping?`, `docs?` | Run ID, generated files, verification report |
+| `velora_verify` | `runId?` | Verification report |
+| `velora_undo` | `runId?` | Result |
+| `velora_history` | `projectPath` | Runs |
+
+> **As built (M6):** `velora_validate_plan` became `velora_plan` (the agent sends its folder answer and gets a checked plan back), and generation runs inside `velora_apply` (the agent passes `docs` there), so a run is analyze → plan → apply. The server speaks the initialize-based protocol; 2026-era stateless clients probe `server/discover` and fall back to it, as that specification requires.
 
 Registered automatically: VS Code (provider API), Cursor (`vscode.cursor.mcp.registerServer`), others via `mcp.json` with consent. Also runnable stand-alone: `uvx velora-agent mcp`.
 

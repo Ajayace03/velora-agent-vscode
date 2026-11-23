@@ -16,8 +16,11 @@ velora undo --project-path path/to/project                              # undo t
 velora verify --project-path path/to/project --run-tests                # check the last run again (0 = no new problems)
 velora history --project-path path/to/project
 velora rpc                           # JSON-RPC over stdio (used by the extension)
+velora mcp                           # MCP server over stdio, for AI agents (zero Velora tokens)
 velora version
 ```
+
+Providers: Gemini by default (`GOOGLE_API_KEY`); any OpenAI-compatible server with `VELORA_PROVIDER=openaiCompatible`, `VELORA_OPENAI_BASE_URL`, `VELORA_MODEL` (and `VELORA_OPENAI_API_KEY` if needed); or `--offline`.
 
 The restructured project is written to `<project>/structured_project`; the original files are not changed.
 
@@ -51,6 +54,8 @@ uv pip compile pyproject.toml --universal --python-version 3.11 --generate-hashe
 | `verify/` | Checks run on the original (baseline) and the result: built-in syntax/imports/names, ruff, pyright, opt-in import smoke test and pytest; only new findings count |
 | `repair.py` | Fixes imports the restructure broke: local lookups first, then one AI call choosing between candidates |
 | `generate/` | Project files from templates (pyproject, CI, pre-commit, .env.example, AGENTS.md, MIGRATION.md, smoke test) and local dependency detection |
+| `mcp_server.py` | MCP server: velora_analyze / plan / apply / verify / undo / history |
+| `host.py` | Host-agent mode: the calling agent answers the planning prompt instead of a model |
 | `verification.py` | Baseline, verify, repair and report, used by `apply_plan` and `velora verify` |
 | `discovery.py` / `restructure.py` / `documentation.py` | Phases 1–3 |
 | `scan.py` | Finds files (respecting `.gitignore`) and classifies each by kind |
@@ -63,7 +68,7 @@ uv pip compile pyproject.toml --universal --python-version 3.11 --generate-hashe
 | `estimate.py` | Pre-flight token estimate (no AI calls) |
 | `health.py` | Project health score (0–100) with explained deductions |
 | `llm.py` | The only way the pipeline calls an AI model; tracks token usage |
-| `providers/` | Model providers (Gemini today) |
+| `providers/` | Model providers: Gemini, OpenAI-compatible, and the editor's models (asked through the extension) |
 | `common.py` | Shared constants, file helpers and module naming (src layout) |
 
 Tests run the whole pipeline offline on the sample projects in [`../corpus`](../corpus).
