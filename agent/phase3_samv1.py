@@ -8,6 +8,7 @@
 # -----------------------------------------------------------------------------
 
 import os
+import time
 import sys
 import json
 import subprocess
@@ -24,12 +25,14 @@ API_KEY = os.getenv("GOOGLE_API_KEY")
 
 def _make_client():
     """Gemini client that retries when Google is busy (429, 5xx such as 503
-    "model overloaded"), waiting about 2, 4, 8, 16 and 30 seconds."""
+    "model overloaded"), waiting about 2, 4 and 8 seconds before generate()
+    hands the request to the next model."""
     if not API_KEY:
         return None
     try:
         from google.genai import types
-        retry = types.HttpRetryOptions(attempts=6, initial_delay=2.0, max_delay=30.0)
+        retry = types.HttpRetryOptions(attempts=4, initial_delay=2.0, max_delay=8.0,
+                                       http_status_codes=[429, 500, 502, 503, 504])
         return genai.Client(api_key=API_KEY, http_options=types.HttpOptions(retry_options=retry))
     except (AttributeError, TypeError):  # older google-genai without retry options
         return genai.Client(api_key=API_KEY)
@@ -37,33 +40,53 @@ def _make_client():
 
 CLIENT = _make_client()
 MODEL = "gemini-4-hydrogen"  # gemini-2.5-flash is rerouted by Google from 1 Dec 2026
-# If MODEL is still busy after the retries above, the next model is tried. Google
-# reroutes gemini-2.5-flash to gemini-3.5-flash-lite, so it is a safe stand-in.
-FALLBACK_MODELS = ["gemini-3.5-flash-lite"]
+# If MODEL is still busy after the retries above, the next model is tried, in order.
+# Google reroutes gemini-2.5-flash to gemini-3.5-flash-lite from 1 Dec 2026, so every
+# model here is one a free key can normally use.
+FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-2.5-flash"]
 BUSY_CODES = {429, 500, 502, 503, 504}
+UNAVAILABLE_CODES = {403, 404}   # a model this key cannot use (or that was renamed): skip it
+ROUND_PAUSE_SECONDS = 30
 
 
-def generate(contents, config=None):
-    """generate_content with MODEL, or with a fallback model while MODEL is busy."""
+def generate(contents, config=None, rounds=1):
+    """generate_content with MODEL, handing the request to the next model while one
+    is busy. With rounds=2, waits ROUND_PAUSE_SECONDS and tries the models once more
+    if all of them were busy (for requests the run cannot do without)."""
     models = [MODEL] + FALLBACK_MODELS
-    for i, model in enumerate(models):
-        try:
-            kwargs = {"model": model, "contents": contents}
-            if config is not None:
-                kwargs["config"] = config
-            return CLIENT.models.generate_content(**kwargs)
-        except Exception as e:
-            if getattr(e, "code", None) in BUSY_CODES and i + 1 < len(models):
-                print(f"⚠️ {model} is busy right now; trying {models[i + 1]} instead...")
-                continue
-            raise
+    last_busy = last_unavailable = None
+    for round_number in range(rounds):
+        if round_number:
+            print(f"⏳ Every Gemini model is busy; waiting {ROUND_PAUSE_SECONDS} seconds and trying again...")
+            time.sleep(ROUND_PAUSE_SECONDS)
+        for i, model in enumerate(models):
+            try:
+                kwargs = {"model": model, "contents": contents}
+                if config is not None:
+                    kwargs["config"] = config
+                return CLIENT.models.generate_content(**kwargs)
+            except Exception as e:
+                code = getattr(e, "code", None)
+                if code in BUSY_CODES:
+                    last_busy = e
+                elif code in UNAVAILABLE_CODES:
+                    last_unavailable = e
+                else:
+                    raise    # e.g. an invalid API key: no other model will help
+                if i + 1 < len(models):
+                    print(f"⚠️ {model} is {'busy' if code in BUSY_CODES else 'not available'} right now; "
+                          f"trying {models[i + 1]} instead...")
+        if last_busy is None:
+            break        # no model was busy, so waiting will not help
+    raise last_busy or last_unavailable
 
 
 def friendly_error(e) -> str:
     """Google's busy/quota errors in plain words; anything else unchanged."""
     if getattr(e, "code", None) in BUSY_CODES:
-        return (f"Google's Gemini service is too busy right now ({e.code}), even after retrying "
-                "and trying a second model. Wait a few minutes and run Velora again.")
+        return (f"Google's Gemini service is too busy right now ({e.code}): every model Velora can use "
+                f"({', '.join([MODEL] + FALLBACK_MODELS)}) stayed busy after retrying. "
+                "Wait a few minutes and run Velora again.")
     return str(e)
 PHASE2_OUTPUT_ROOT = Path("./structured_project")
 PHASE1_METADATA_JSON = Path("phase1_metadata.json")
