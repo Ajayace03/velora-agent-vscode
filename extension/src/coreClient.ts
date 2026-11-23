@@ -11,6 +11,8 @@ export class CoreError extends Error {
 
 type Pending = { resolve: (value: unknown) => void; reject: (reason: unknown) => void };
 type NotificationHandler = (method: string, params: Record<string, unknown>) => void;
+/** Answers a request the core sends to the extension (e.g. `llm/complete`). */
+type RequestHandler = (method: string, params: Record<string, unknown>) => Promise<unknown>;
 
 export interface CoreClientOptions {
     pythonPath: string;
@@ -19,6 +21,7 @@ export interface CoreClientOptions {
     cwd: string;
     env?: NodeJS.ProcessEnv;
     onNotification?: NotificationHandler;
+    onRequest?: RequestHandler;
     /** Lines the core writes to stderr (warnings, tracebacks). */
     onStderr?: (line: string) => void;
 }
@@ -109,7 +112,7 @@ export class CoreClient implements vscode.Disposable {
     }
 
     private handleMessage(line: string): void {
-        let message: { id?: number | null; method?: string; params?: Record<string, unknown>;
+        let message: { id?: number | string | null; method?: string; params?: Record<string, unknown>;
             result?: unknown; error?: { code: number; message: string; data?: CoreError['data'] } };
         try {
             message = JSON.parse(line);
@@ -121,6 +124,10 @@ export class CoreClient implements vscode.Disposable {
             this.options.onNotification?.(message.method, message.params ?? {});
             return;
         }
+        if (message.method && message.id !== undefined && message.id !== null) {
+            void this.answer(message.id, message.method, message.params ?? {});
+            return;
+        }
         const pending = typeof message.id === 'number' ? this.pending.get(message.id) : undefined;
         if (!pending) {
             return;
@@ -130,6 +137,22 @@ export class CoreClient implements vscode.Disposable {
             pending.reject(new CoreError(message.error.message, message.error.code, message.error.data));
         } else {
             pending.resolve(message.result);
+        }
+    }
+
+    private async answer(id: number | string, method: string, params: Record<string, unknown>): Promise<void> {
+        let reply: Record<string, unknown>;
+        try {
+            if (!this.options.onRequest) {
+                throw Object.assign(new Error(`Method not found: ${method}`), { code: -32601 });
+            }
+            reply = { jsonrpc: '2.0', id, result: await this.options.onRequest(method, params) };
+        } catch (error) {
+            const code = typeof (error as { code?: unknown }).code === 'number' ? (error as { code: number }).code : -32000;
+            reply = { jsonrpc: '2.0', id, error: { code, message: error instanceof Error ? error.message : String(error) } };
+        }
+        if (!this.exited) {
+            this.child.stdin?.write(JSON.stringify(reply) + '\n');
         }
     }
 

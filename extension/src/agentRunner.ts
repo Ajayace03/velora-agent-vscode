@@ -3,6 +3,7 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { CoreClient, CoreError } from './coreClient';
+import { completeWithEditorModel } from './editorModels';
 import { ensurePythonEnvironment } from './pythonEnv';
 import { SECTION } from './settings';
 
@@ -157,9 +158,37 @@ export type Outcome<T> =
     | { status: 'cancelled' }
     | { status: 'error'; message: string };
 
+export type Provider = 'gemini' | 'openaiCompatible' | 'editor' | 'offline';
+
+/** The configured provider (`velora.provider`). */
+export function provider(): Provider {
+    const value = vscode.workspace.getConfiguration(SECTION).get<string>('provider');
+    return value === 'openaiCompatible' || value === 'editor' || value === 'offline' ? value : 'gemini';
+}
+
 /** True when Velora is set to plan without any AI (no API key needed). */
 export function isOffline(): boolean {
-    return vscode.workspace.getConfiguration(SECTION).get<string>('provider') === 'offline';
+    return provider() === 'offline';
+}
+
+/** What `initialize` tells the core about the model, and the environment it needs. */
+export function providerSettings(apiKey: string | undefined): { params: Record<string, unknown>; env: Record<string, string> } {
+    const config = vscode.workspace.getConfiguration(SECTION);
+    const chosen = provider();
+    if (chosen === 'openaiCompatible') {
+        return {
+            params: { provider: 'openaiCompatible', baseUrl: (config.get<string>('openaiCompatible.baseUrl') ?? '').trim(),
+                model: (config.get<string>('openaiCompatible.model') ?? '').trim() || null },
+            env: { VELORA_OPENAI_API_KEY: apiKey ?? '', GOOGLE_API_KEY: '' },
+        };
+    }
+    if (chosen === 'editor') {
+        return { params: { provider: 'editor', model: (config.get<string>('editorModel') ?? '').trim() || null },
+            env: { GOOGLE_API_KEY: '' } };
+    }
+    const model = ((config.get<string>('customModel') ?? '').trim() || (config.get<string>('model') ?? '')).trim();
+    return { params: { provider: chosen === 'offline' ? 'offline' : 'gemini', model: model || null },
+        env: { GOOGLE_API_KEY: apiKey ?? '' } };
 }
 
 /** Verification settings (`velora.verify.*`) for the core's `apply` and `verify` methods. */
@@ -286,13 +315,20 @@ async function withCore<T>(
         return { status: 'error', message };
     }
 
-    const config = vscode.workspace.getConfiguration(SECTION);
-    const model = ((config.get<string>('customModel') ?? '').trim() || (config.get<string>('model') ?? '')).trim();
+    const settings = providerSettings(apiKey);
     const core = new CoreClient({
         pythonPath,
         corePath: path.join(context.extensionPath, 'core'),
         cwd: context.globalStorageUri.fsPath,
-        env: { GOOGLE_API_KEY: apiKey ?? '' },
+        env: settings.env,
+        onRequest: async (method, params) => {
+            if (method !== 'llm/complete') {
+                throw Object.assign(new Error(`Method not found: ${method}`), { code: -32601 });
+            }
+            const answer = await completeWithEditorModel(String(params.prompt ?? ''), token);
+            output.appendLine(`>>> Editor model ${answer.model}: ${answer.inputTokens + answer.outputTokens} tokens`);
+            return answer;
+        },
         onNotification: (method, params) => {
             if (method === 'progress') {
                 const message = params.phase ? `Phase ${params.phase}: ${params.message}` : String(params.message);
@@ -306,7 +342,7 @@ async function withCore<T>(
         onStderr: line => output.appendLine(line),
     });
     try {
-        const info = await core.request<{ version: string; model: string }>('initialize', { model: model || null }, token);
+        const info = await core.request<{ version: string; model: string }>('initialize', settings.params, token);
         output.appendLine(`>>> Velora core ${info.version}, model: ${isOffline() ? 'offline (no AI)' : info.model}`);
         const result = await action(core);
         await core.request('shutdown', {}, token).catch(() => undefined);

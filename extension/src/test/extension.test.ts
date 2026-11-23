@@ -5,8 +5,10 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import {
-    GENERATED_KINDS, describeVerification, generateOptions, parseAgentInput, parseEditedMapping, resolveInside, verifyOptions,
+    GENERATED_KINDS, describeVerification, generateOptions, parseAgentInput, parseEditedMapping, providerSettings,
+    resolveInside, verifyOptions,
 } from '../agentRunner';
+import { McpRegistration, manualConfig, serverCommand } from '../mcp';
 import { CoreClient, CoreError } from '../coreClient';
 import { LEGACY_SECTION, SECTION, migrateLegacySettings } from '../settings';
 
@@ -31,6 +33,7 @@ suite('Velora extension', () => {
 
         const commands = await vscode.commands.getCommands(true);
         for (const id of ['velora.start', 'velora.setApiKey', 'velora.undo', 'velora.reviewChanges', 'velora.verify',
+            'velora.setupMcp', 'velora.setOpenAIKey',
             'ai-project-refactorer.start', 'ai-project-refactorer.setApiKey']) {
             assert.ok(commands.includes(id), `${id} should be registered`);
         }
@@ -164,6 +167,43 @@ suite('verification helpers', () => {
         /2 new problem\(s\)\. Repaired 1 import/);
         assert.match(describeVerification({ passed: null, error: 'boom' }), /did not run: boom/);
         assert.strictEqual(describeVerification(undefined), 'Verification did not run.');
+    });
+});
+
+suite('providers and MCP registration', () => {
+    test('providerSettings for each provider', async () => {
+        const config = vscode.workspace.getConfiguration(SECTION);
+        assert.deepStrictEqual(providerSettings('g-key'),
+            { params: { provider: 'gemini', model: 'gemini-4-hydrogen' }, env: { GOOGLE_API_KEY: 'g-key' } });
+        await config.update('provider', 'openaiCompatible', vscode.ConfigurationTarget.Global);
+        await config.update('openaiCompatible.baseUrl', ' http://localhost:11434/v1 ', vscode.ConfigurationTarget.Global);
+        await config.update('openaiCompatible.model', 'qwen3', vscode.ConfigurationTarget.Global);
+        try {
+            assert.deepStrictEqual(providerSettings('o-key'), {
+                params: { provider: 'openaiCompatible', baseUrl: 'http://localhost:11434/v1', model: 'qwen3' },
+                env: { VELORA_OPENAI_API_KEY: 'o-key', GOOGLE_API_KEY: '' } });
+            await config.update('provider', 'editor', vscode.ConfigurationTarget.Global);
+            assert.deepStrictEqual(providerSettings(undefined),
+                { params: { provider: 'editor', model: null }, env: { GOOGLE_API_KEY: '' } });
+        } finally {
+            for (const key of ['provider', 'openaiCompatible.baseUrl', 'openaiCompatible.model']) {
+                await config.update(key, undefined, vscode.ConfigurationTarget.Global);
+            }
+        }
+    });
+
+    test('MCP server command and manual configuration', async () => {
+        const extension = vscode.extensions.getExtension(EXTENSION_ID)!;
+        const context = { extensionPath: extension.extensionPath,
+            globalStorageUri: vscode.Uri.file(path.join(os.tmpdir(), 'velora-mcp-test')) } as vscode.ExtensionContext;
+        const server = serverCommand(context);
+        assert.deepStrictEqual(server.args, ['-m', 'velora', 'mcp']);
+        assert.strictEqual(server.env.PYTHONPATH, path.join(extension.extensionPath, 'core'));
+        const config = manualConfig(context);
+        assert.ok(config.includes('"servers"') && config.includes('"mcpServers"') && config.includes('"type": "stdio"'));
+        const lm = (vscode as unknown as { lm?: { registerMcpServerDefinitionProvider?: unknown } }).lm;
+        const expected = typeof lm?.registerMcpServerDefinitionProvider === 'function' ? 'vscode' : 'manual';
+        assert.strictEqual(McpRegistration.support(), expected);   // feature-detected, never assumed
     });
 });
 
@@ -365,6 +405,80 @@ suite('CoreClient (real core)', function () {
         } finally {
             client.dispose();
             removeTemp(tmp);
+        }
+    });
+
+    test('the core asks the extension for editor-model completions', async function () {
+        if (!pythonPath) {
+            this.skip();
+        }
+        this.timeout(120000);
+        const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'velora-ext-'));
+        const project = path.join(tmp, 'clusters');
+        fs.mkdirSync(project);
+        for (let c = 0; c < 3; c++) {      // related modules that need folder decisions
+            for (let i = 0; i < 4; i++) {
+                fs.writeFileSync(path.join(project, `c${c}_m${i}.py`),
+                    `${i ? `import c${c}_m${i - 1}\n` : ''}def work_${c}_${i}():\n    return ${i}\n`);
+            }
+        }
+        const prompts: string[] = [];
+        const client = new CoreClient({
+            pythonPath: pythonPath!, corePath, cwd: os.tmpdir(), env: { GOOGLE_API_KEY: '' },
+            onRequest: async (method, params) => {
+                assert.strictEqual(method, 'llm/complete');
+                prompts.push(String(params.prompt));
+                const answer = String(params.prompt).includes('GROUPS')
+                    ? { folders: [{ folder: 'src/clusters/zero', groups: ['g1'], reason: 'First cluster.' }] }
+                    : { description: 'Clusters.', features: [], folder_purposes: [], workflow_overview: '' };
+                return { text: JSON.stringify(answer), model: 'fake-editor-model', inputTokens: 5, outputTokens: 5 };
+            },
+        });
+        try {
+            await client.request('initialize', { provider: 'editor' });
+            const plan = await client.request<{ source: string; fileMapping: Record<string, string> }>('plan', {
+                projectPath: project, workDir: path.join(tmp, 'work'), persona: 'Developer', painPoints: 'messy',
+                useCases: 'tidy', offline: false, maxTokens: 0,
+            });
+            assert.strictEqual(plan.source, 'ai');
+            assert.ok(Object.values(plan.fileMapping).some(dst => dst.startsWith('src/clusters/zero/')), JSON.stringify(plan.fileMapping));
+            assert.ok(prompts.length >= 1 && !prompts[0].includes('return 0'), 'prompts never contain file bodies');
+            await client.request('shutdown');
+        } finally {
+            client.dispose();
+            removeTemp(tmp);
+        }
+    });
+
+    test('the bundled core serves MCP', async function () {
+        if (!pythonPath) {
+            this.skip();
+        }
+        this.timeout(60000);
+        const { spawn } = await import('child_process');
+        const child = spawn(pythonPath!, ['-m', 'velora', 'mcp'], {
+            env: { ...process.env, PYTHONPATH: corePath, PYTHONIOENCODING: 'utf-8' }, windowsHide: true });
+        const lines: string[] = [];
+        let buffer = '';
+        child.stdout.on('data', (data: Buffer) => {
+            buffer += data.toString('utf8');
+            const parts = buffer.split('\n');
+            buffer = parts.pop() ?? '';
+            lines.push(...parts.filter(Boolean));
+        });
+        const send = (message: object) => child.stdin.write(JSON.stringify(message) + '\n');
+        try {
+            send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {},
+                clientInfo: { name: 'test', version: '1' } } });
+            send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+            send({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+            await waitFor(() => lines.length >= 2, 30000);
+            const [init, list] = lines.map(line => JSON.parse(line));
+            assert.strictEqual(init.result.protocolVersion, '2025-11-25');
+            assert.strictEqual(init.result.serverInfo.name, 'velora');
+            assert.ok(list.result.tools.some((t: { name: string }) => t.name === 'velora_analyze'));
+        } finally {
+            child.kill();
         }
     });
 

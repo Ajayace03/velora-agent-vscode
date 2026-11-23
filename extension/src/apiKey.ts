@@ -60,3 +60,31 @@ export async function getApiKey(context: vscode.ExtensionContext): Promise<strin
         ?? (await migrateLegacySetting(context))
         ?? (await promptForApiKey(context));
 }
+
+const OPENAI_SECRET_ID = 'velora.openaiCompatibleApiKey';
+
+/** The stored key for the OpenAI-compatible provider (local servers usually need none). */
+export async function getOpenAIKey(context: vscode.ExtensionContext): Promise<string | undefined> {
+    return (await context.secrets.get(OPENAI_SECRET_ID)) || undefined;
+}
+
+/** Asks for the OpenAI-compatible key; an empty entry removes it. */
+export async function promptForOpenAIKey(context: vscode.ExtensionContext): Promise<void> {
+    const key = await vscode.window.showInputBox({
+        title: 'Velora: OpenAI-Compatible API Key',
+        prompt: 'API key for velora.openaiCompatible.baseUrl, or leave empty to remove it (local servers such as '
+            + 'Ollama need none). It is kept in VS Code\'s secure storage.',
+        password: true,
+        ignoreFocusOut: true,
+    });
+    if (key === undefined) {
+        return;
+    }
+    if (key.trim()) {
+        await context.secrets.store(OPENAI_SECRET_ID, key.trim());
+        vscode.window.showInformationMessage('Velora: OpenAI-compatible API key saved.');
+    } else {
+        await context.secrets.delete(OPENAI_SECRET_ID);
+        vscode.window.showInformationMessage('Velora: removed the OpenAI-compatible API key.');
+    }
+}

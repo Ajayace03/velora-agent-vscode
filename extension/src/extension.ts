@@ -2,10 +2,12 @@
 import * as vscode from 'vscode';
 import * as fs from 'fs';
 import * as path from 'path';
-import { getApiKey, promptForApiKey } from './apiKey';
+import { getApiKey, getOpenAIKey, promptForApiKey, promptForOpenAIKey } from './apiKey';
+import { editorModelsAvailable } from './editorModels';
+import { McpRegistration, setUpMcpServer } from './mcp';
 import {
     ApplyMode, ApplyResult, Outcome, OUTPUT_DIR_NAME, OUTPUT_MARKER, PlanResult, applyPlan, describeVerification,
-    isOffline, parseAgentInput, parseEditedMapping, planProject, resolveInside, undoRun, verifyRun,
+    isOffline, parseAgentInput, parseEditedMapping, planProject, provider, resolveInside, undoRun, verifyRun,
 } from './agentRunner';
 import { migrateLegacySettings } from './settings';
 import { getWebviewContent } from './webview';
@@ -26,6 +28,8 @@ const LEGACY_COMMANDS: Record<string, string> = {
 
 export function activate(context: vscode.ExtensionContext) {
     outputChannel = vscode.window.createOutputChannel('Velora AI Agent');
+    const mcp = new McpRegistration(context);
+    context.subscriptions.push(mcp);
     const commands: Record<string, () => unknown> = {
         'velora.start': () => showPanel(context),
         'velora.setApiKey': async () => {
@@ -36,6 +40,8 @@ export function activate(context: vscode.ExtensionContext) {
         'velora.undo': () => handleUndo(context),
         'velora.reviewChanges': () => reviewChanges(),
         'velora.verify': () => handleVerify(context),
+        'velora.setupMcp': () => setUpMcpServer(context, outputChannel, mcp),
+        'velora.setOpenAIKey': () => promptForOpenAIKey(context),
     };
     context.subscriptions.push(outputChannel);
     for (const [id, handler] of Object.entries(commands)) {
@@ -165,11 +171,8 @@ async function handlePlan(context: vscode.ExtensionContext, data: unknown) {
     if (!projectPath) {
         return;
     }
-    // Offline mode plans without AI, so it needs no key.
-    const apiKey = isOffline() ? undefined : await getApiKey(context);
-    if (!isOffline() && !apiKey) {
-        vscode.window.showErrorMessage('Velora needs a Google Gemini API key. Run "Velora: Set Google API Key", ' +
-            'or set "Velora: Provider" to offline to restructure without AI.');
+    const apiKey = await keyForProvider(context);
+    if (apiKey === null) {
         return;
     }
 
@@ -228,6 +231,43 @@ async function handleApply(context: vscode.ExtensionContext, data: unknown, mode
         }
     } else {
         notifyFailure(outcome);
+    }
+}
+
+/**
+ * The key the configured provider needs: the Gemini key, the optional OpenAI-compatible
+ * key, or none (offline, editor models). null when the provider is not usable yet (a
+ * message says how to fix it).
+ */
+async function keyForProvider(context: vscode.ExtensionContext): Promise<string | undefined | null> {
+    const config = vscode.workspace.getConfiguration('velora');
+    switch (provider()) {
+        case 'offline':
+            return undefined;
+        case 'editor':
+            if (!editorModelsAvailable()) {
+                vscode.window.showErrorMessage('Velora: this editor does not offer its AI models to extensions. '
+                    + 'Set "Velora: Provider" to gemini, openaiCompatible or offline.');
+                return null;
+            }
+            return undefined;
+        case 'openaiCompatible':
+            if (!(config.get<string>('openaiCompatible.baseUrl') ?? '').trim()
+                || !(config.get<string>('openaiCompatible.model') ?? '').trim()) {
+                vscode.window.showErrorMessage('Velora: set "velora.openaiCompatible.baseUrl" (e.g. '
+                    + 'http://localhost:11434/v1 for Ollama) and "velora.openaiCompatible.model" first.');
+                return null;
+            }
+            return getOpenAIKey(context);
+        default: {
+            const key = await getApiKey(context);
+            if (!key) {
+                vscode.window.showErrorMessage('Velora needs a Google Gemini API key. Run "Velora: Set Google API Key", '
+                    + 'or set "Velora: Provider" to offline to restructure without AI.');
+                return null;
+            }
+            return key;
+        }
     }
 }
 

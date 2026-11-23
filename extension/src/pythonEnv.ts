@@ -59,6 +59,26 @@ async function findBasePython(output: vscode.OutputChannel): Promise<PythonComma
         `"Velora: Python Path" in Settings.`);
 }
 
+/** Path of the Python inside Velora's environment (it may not exist yet). */
+export function venvPythonPath(context: vscode.ExtensionContext): string {
+    const venvPath = path.join(context.globalStorageUri.fsPath, 'venv');
+    return process.platform === 'win32'
+        ? path.join(venvPath, 'Scripts', 'python.exe')
+        : path.join(venvPath, 'bin', 'python');
+}
+
+/** True when the environment exists and has the current lockfile installed (no I/O beyond reads). */
+export function isPythonEnvironmentReady(context: vscode.ExtensionContext): boolean {
+    try {
+        const marker = path.join(context.globalStorageUri.fsPath, 'venv', MARKER_FILE);
+        const requirements = fs.readFileSync(path.join(context.extensionPath, 'core', 'requirements.lock'), 'utf8');
+        const wanted = crypto.createHash('sha256').update(requirements).digest('hex');
+        return fs.existsSync(venvPythonPath(context)) && fs.readFileSync(marker, 'utf8').trim() === wanted;
+    } catch {
+        return false;
+    }
+}
+
 /**
  * Creates (once) a virtual environment for the agent in the extension's global storage
  * and installs the core's hash-pinned requirements. Reinstalls only when the lockfile changes.

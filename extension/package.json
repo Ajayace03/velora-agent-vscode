@@ -42,7 +42,8 @@
   },
   "activationEvents": [
     "onCommand:ai-project-refactorer.start",
-    "onCommand:ai-project-refactorer.setApiKey"
+    "onCommand:ai-project-refactorer.setApiKey",
+    "onStartupFinished"
   ],
   "main": "./out/extension.js",
   "contributes": {
@@ -71,6 +72,16 @@
         "command": "velora.undo",
         "title": "Undo Last Run",
         "category": "Velora"
+      },
+      {
+        "command": "velora.setupMcp",
+        "title": "Set Up MCP Server for AI Agents",
+        "category": "Velora"
+      },
+      {
+        "command": "velora.setOpenAIKey",
+        "title": "Set OpenAI-Compatible API Key",
+        "category": "Velora"
       }
     ],
     "configuration": {
@@ -81,10 +92,14 @@
           "default": "gemini",
           "enum": [
             "gemini",
+            "openaiCompatible",
+            "editor",
             "offline"
           ],
           "enumDescriptions": [
             "Google Gemini plans the structure and writes the documentation (needs an API key).",
+            "Any OpenAI-compatible server: OpenAI, Ollama, LM Studio, vLLM, OpenRouter... Set velora.openaiCompatible.baseUrl and .model.",
+            "The editor's own models (VS Code with GitHub Copilot or another model provider). Not available in every editor.",
             "No AI at all: Velora's persona rules and import-graph grouping plan the structure, and documentation comes from templates. Free, private, works without internet."
           ],
           "description": "How Velora plans the new structure."
@@ -118,6 +133,21 @@
           "type": "string",
           "default": "",
           "markdownDescription": "A Gemini model ID to use instead of `#velora.model#` (for example a newly released model). Leave empty to use `#velora.model#`."
+        },
+        "velora.openaiCompatible.baseUrl": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Base URL of the OpenAI-compatible API when `velora.provider` is `openaiCompatible`, e.g. `http://localhost:11434/v1` (Ollama), `http://localhost:1234/v1` (LM Studio) or `https://api.openai.com/v1`. Set a key with **Velora: Set OpenAI-Compatible API Key** if the server needs one."
+        },
+        "velora.openaiCompatible.model": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Model name for the OpenAI-compatible provider, e.g. `qwen3-coder` or `gpt-5-mini`."
+        },
+        "velora.editorModel": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "With `velora.provider` set to `editor`: the model family or ID to use (e.g. `gpt-5-mini`). Empty: the first model the editor offers."
         },
         "velora.pythonPath": {
           "type": "string",
@@ -231,7 +261,13 @@
           "markdownDeprecationMessage": "Renamed to `#velora.runEntryPoints#`. Velora moves your value there automatically."
         }
       }
-    }
+    },
+    "mcpServerDefinitionProviders": [
+      {
+        "id": "velora",
+        "label": "Velora"
+      }
+    ]
   },
   "scripts": {
     "bundle-core": "node scripts/bundle-core.mjs",

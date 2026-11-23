@@ -21,6 +21,7 @@
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Configuration](#configuration)
+- [Use Velora from Your AI Agent (MCP)](#use-velora-from-your-ai-agent-mcp)
 - [Usage Guide](#usage-guide)
 - [What the Agent Does](#what-the-agent-does)
 - [Persona Guide](#persona-guide)
@@ -143,6 +144,8 @@ Search for **"Velora"** in Settings (`Ctrl+,`):
 | `velora.model` | The Gemini model Velora uses (dropdown with descriptions) | `gemini-4-hydrogen` |
 | `velora.maxTokensPerRun` | Most AI tokens a run may use; a step that would exceed it uses its no-AI result instead. `0` = no limit. Typical runs use 2,000–5,000 tokens. | `10000` |
 | `velora.customModel` | Any other Gemini model ID; overrides `velora.model` when set | *(empty)* |
+| `velora.openaiCompatible.baseUrl` / `.model` | With `velora.provider` set to `openaiCompatible`: the server, e.g. `http://localhost:11434/v1` (Ollama), and the model name. Key: **Velora: Set OpenAI-Compatible API Key** (not needed for local servers) | *(empty)* |
+| `velora.editorModel` | With `velora.provider` set to `editor`: the editor model family or ID to use (e.g. a Copilot model). Empty: the first one offered | *(empty)* |
 | `velora.pythonPath` | Python 3.11+ used to create Velora's environment. Leave empty to detect it automatically. | *(empty)* |
 | `velora.runEntryPoints` | Run the restructured project's entry points as a smoke test. **This executes your code**, so it is off by default. | `false` |
 | `velora.verify.typeChecker` | `auto`: also ask pyright/basedpyright about broken imports when one is installed (it only reads code); `off`: skip it | `auto` |
@@ -154,6 +157,15 @@ Search for **"Velora"** in Settings (`Ctrl+,`):
 Settings from Velora 1.x (`ai-project-refactorer.*`) are moved to the new names automatically.
 
 ---
+
+## Use Velora from Your AI Agent (MCP)
+
+Velora also works as an MCP server, so the agent in your editor (Cursor, VS Code agent mode with Copilot, Claude Code, Windsurf, …) can restructure a project for you. The agent's own model does the thinking, so **Velora uses no tokens and needs no API key**.
+
+1. Run **Velora: Set Up MCP Server for AI Agents** once. Velora installs its environment and registers the server as `velora` (VS Code and Cursor register automatically; other editors show the `mcp.json` entry to paste).
+2. Ask your agent, for example: *"Restructure this project with Velora using the Data Scientist layout, then show me what moved."*
+
+The agent calls `velora_analyze` (local analysis and plan), optionally answers its planning prompt with `velora_plan`, then `velora_apply`, which verifies the result and generates the project files. `velora_undo` reverts a run. From a terminal: `velora mcp`.
 
 ## Usage Guide
 
