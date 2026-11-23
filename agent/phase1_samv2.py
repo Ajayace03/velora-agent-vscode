@@ -24,7 +24,21 @@ from google import genai
 # -----------------------------------------------------------------------------
 AGENT_VERSION = "1.0.0"
 API_KEY = os.getenv("GOOGLE_API_KEY")
-CLIENT = genai.Client(api_key=API_KEY) if API_KEY else None
+
+def _make_client():
+    """Gemini client that retries when Google is busy (429, 5xx such as 503
+    "model overloaded"), waiting about 2, 4, 8, 16 and 30 seconds."""
+    if not API_KEY:
+        return None
+    try:
+        from google.genai import types
+        retry = types.HttpRetryOptions(attempts=6, initial_delay=2.0, max_delay=30.0)
+        return genai.Client(api_key=API_KEY, http_options=types.HttpOptions(retry_options=retry))
+    except (AttributeError, TypeError):  # older google-genai without retry options
+        return genai.Client(api_key=API_KEY)
+
+
+CLIENT = _make_client()
 MODEL = "gemini-4-hydrogen"  # gemini-2.5-flash is rerouted by Google from 1 Dec 2026
 
 # --- Enhanced, Persona-Specific Markdown Templates ---
