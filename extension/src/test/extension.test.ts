@@ -174,14 +174,15 @@ suite('providers and MCP registration', () => {
     test('providerSettings for each provider', async () => {
         const config = vscode.workspace.getConfiguration(SECTION);
         assert.deepStrictEqual(providerSettings('g-key'),
-            { params: { provider: 'gemini', model: 'gemini-4-hydrogen' }, env: { GOOGLE_API_KEY: 'g-key' } });
+            { params: { provider: 'gemini', model: 'gemini-4-hydrogen' },
+                env: { GOOGLE_API_KEY: 'g-key', VELORA_SECRET_ENV: 'GOOGLE_API_KEY' } });
         await config.update('provider', 'openaiCompatible', vscode.ConfigurationTarget.Global);
         await config.update('openaiCompatible.baseUrl', ' http://localhost:11434/v1 ', vscode.ConfigurationTarget.Global);
         await config.update('openaiCompatible.model', 'qwen3', vscode.ConfigurationTarget.Global);
         try {
             assert.deepStrictEqual(providerSettings('o-key'), {
                 params: { provider: 'openaiCompatible', baseUrl: 'http://localhost:11434/v1', model: 'qwen3' },
-                env: { VELORA_OPENAI_API_KEY: 'o-key', GOOGLE_API_KEY: '' } });
+                env: { VELORA_OPENAI_API_KEY: 'o-key', GOOGLE_API_KEY: '', VELORA_SECRET_ENV: 'VELORA_OPENAI_API_KEY' } });
             await config.update('provider', 'editor', vscode.ConfigurationTarget.Global);
             assert.deepStrictEqual(providerSettings(undefined),
                 { params: { provider: 'editor', model: null }, env: { GOOGLE_API_KEY: '' } });

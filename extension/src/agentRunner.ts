@@ -179,7 +179,7 @@ export function providerSettings(apiKey: string | undefined): { params: Record<s
         return {
             params: { provider: 'openaiCompatible', baseUrl: (config.get<string>('openaiCompatible.baseUrl') ?? '').trim(),
                 model: (config.get<string>('openaiCompatible.model') ?? '').trim() || null },
-            env: { VELORA_OPENAI_API_KEY: apiKey ?? '', GOOGLE_API_KEY: '' },
+            env: { VELORA_OPENAI_API_KEY: apiKey ?? '', GOOGLE_API_KEY: '', VELORA_SECRET_ENV: 'VELORA_OPENAI_API_KEY' },
         };
     }
     if (chosen === 'editor') {
@@ -188,7 +188,7 @@ export function providerSettings(apiKey: string | undefined): { params: Record<s
     }
     const model = ((config.get<string>('customModel') ?? '').trim() || (config.get<string>('model') ?? '')).trim();
     return { params: { provider: chosen === 'offline' ? 'offline' : 'gemini', model: model || null },
-        env: { GOOGLE_API_KEY: apiKey ?? '' } };
+        env: { GOOGLE_API_KEY: apiKey ?? '', ...(apiKey ? { VELORA_SECRET_ENV: 'GOOGLE_API_KEY' } : {}) } };
 }
 
 /** Verification settings (`velora.verify.*`) for the core's `apply` and `verify` methods. */

@@ -105,6 +105,17 @@ The restructured project is saved in a `structured_project/` folder inside your 
 3. Search for **"Velora-Agent"**
 4. Click **Install**
 
+### Cursor, Windsurf, Antigravity, VSCodium and other VS Code–based editors
+
+These editors install extensions from [Open VSX](https://open-vsx.org/extension/cryptarchs/velora): open **Extensions**, search for **Velora** and click **Install**.
+
+### From the Command Line (any editor, CI)
+
+```bash
+pip install velora-agent
+velora run --project-path path/to/project --persona Developer --offline
+```
+
 ### From VSIX File (Manual Install)
 
 1. Download the `.vsix` file from the [Releases](https://github.com/Ajayace03/velora-agent-vscode/releases) page
