@@ -61,6 +61,7 @@ class DocsContext:
     tree: str
     modules: list[dict]            # {path, role, doc, symbols}
     links: list[tuple[str, str]] = field(default_factory=list)   # (file, what it is) for "More"
+    facts: list[str] = field(default_factory=list)   # endpoints, commands, pipeline... for the prompt
 
 
 def _requirements(project_root: Path) -> list[str]:
@@ -120,7 +121,8 @@ def build_prompt(ctx: DocsContext, max_chars: int = MAX_PROMPT_CHARS) -> str:
     """The compact docs prompt: fixed instructions, then facts, trimmed to max_chars."""
     head = [INSTRUCTIONS, f"PROJECT: {ctx.name}", f"PERSONA: {ctx.persona}", f"GOALS: {ctx.goals or '-'}",
             f"DEPENDENCIES: {', '.join(ctx.dependencies) or '-'}",
-            f"ENTRY POINTS: {', '.join(ctx.entry_points[:6]) or '-'}", "FOLDERS (path | modules | defines | uses):"]
+            f"ENTRY POINTS: {', '.join(ctx.entry_points[:6]) or '-'}", *ctx.facts,
+            "FOLDERS (path | modules | defines | uses):"]
 
     def lines(with_symbols: bool, count: int) -> list[str]:
         out = []

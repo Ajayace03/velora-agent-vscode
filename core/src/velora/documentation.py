@@ -18,7 +18,12 @@ from pathlib import Path
 from velora import llm
 from velora.common import user_code_env
 from velora.verify.runtime import copy_tree
+from velora.facts import build_fact_sheet
+from velora.generate.readme import (
+    VELORA_FOOTER, ReadmeInputs, fallback_description, fallback_features, facts_for_prompt, render_project_readme,
+)
 from velora.generate import GenerateOptions, GenerationContext, fill_description, generate_project_files
+from velora.docs_writer import _purposes
 from velora.docs_writer import (
     DOCS_EXPECTED_OUTPUT, DOCS_THINKING, DocsContext, DocsProse, build_context, render_readme,
     render_workflow,
@@ -295,6 +300,9 @@ class DocumentationAgent:
     def generate_documentation(self):
         print("📝 Generating README and workflow documentation...")
         ctx = self.context()
+        sheet = self._fact_sheet(ctx)
+        if sheet is not None:
+            ctx.facts = facts_for_prompt(sheet)
         prose = self.given_prose
         if prose is None and not self.offline:
             try:
@@ -303,10 +311,38 @@ class DocumentationAgent:
             except ProviderError as e:
                 print(f"ℹ️ {e} Writing the documentation from templates.")
         self.prose = prose
-        self._write_readme(render_readme(ctx, prose))
+        self._write_readme(self._project_readme(ctx, prose, sheet))
         self._write_workflow_doc(render_workflow(ctx, prose))
         source = " (with your prose)." if self.given_prose else " (with AI prose)." if prose else " (from templates)."
         print("✅ Documentation generated" + source)
+
+    def _fact_sheet(self, ctx: DocsContext):
+        try:
+            return build_fact_sheet(self.project_root, persona=ctx.persona)
+        except Exception as e:  # noqa: BLE001 - the README falls back to the simple template
+            print(f"ℹ️ Could not read the project's facts ({e}); writing a simpler README.")
+            return None
+
+    def _project_readme(self, ctx: DocsContext, prose: DocsProse | None, sheet) -> str:
+        if sheet is None:
+            return render_readme(ctx, prose)
+        original = None
+        for name in ('README.md', 'README.original.md'):   # README.md is Velora's own after an earlier run
+            path = self.project_root / name
+            if path.exists():
+                text = path.read_text(encoding='utf-8', errors='replace')
+                if VELORA_FOOTER not in text:
+                    original = text
+                    break
+        description = prose.description.strip() if prose and prose.description.strip() else fallback_description(
+            ctx.name, sheet)
+        features = [f.strip() for f in (prose.features if prose else []) if f.strip()] or fallback_features(sheet)
+        purposes = {folder: purpose for folder, purpose in _purposes(ctx, prose).items() if folder != "."}
+        remote = ((self.phase1_metadata.get('git_info') or {}).get('remote')
+                  if isinstance(self.phase1_metadata.get('git_info'), dict) else None)
+        return render_project_readme(ReadmeInputs(
+            name=ctx.name, description=description, features=features, folder_purposes=purposes, tree=ctx.tree,
+            links=ctx.links, sheet=sheet, root=self.project_root, remote=remote, original=original))
 
     def _run_instructions(self) -> str:
         commands = []

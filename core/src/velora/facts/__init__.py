@@ -60,7 +60,7 @@ def _profiles(sheet: FactSheet, analysis: ProjectAnalysis, persona: str | None) 
         profiles.append("research")
     if persona == "Student":
         profiles.append("student")
-    servers_or_scripts = any(c.kind in ("server", "script") for c in sheet.run_commands)
+    servers_or_scripts = any(c.kind in ("server", "script", "module") for c in sheet.run_commands)
     library_api = [m for m in sheet.api if not m.is_test and "." in m.module and m.symbols]
     if library_api and not servers_or_scripts and "web" not in profiles:
         profiles.append("library")

@@ -11,7 +11,7 @@ from pathlib import Path, PurePosixPath
 import networkx as nx
 
 from velora.common import module_name_for
-from velora.facts.common import Trees, dotted, first_line, keyword, literal
+from velora.facts.common import ImportMap, Trees, dotted, first_line, keyword, literal
 
 STAGES = ["download", "fetch", "collect", "ingest", "load", "prepare", "clean", "preprocess", "process",
           "feature", "split", "train", "fit", "tune", "evaluate", "eval", "validate", "score", "predict", "infer",
@@ -98,29 +98,18 @@ def _data_arg(call: ast.Call, params: dict[str, str]) -> str | None:
     return None
 
 
-def data_flow(trees: Trees, path: str) -> dict[str, list[str]]:
-    """Files a module reads and writes, from calls with literal paths (or parameter defaults)."""
-    tree = trees.get(path)
+def _io(nodes, params: dict[str, str]) -> tuple[list[str], list[str]]:
+    """Files read and written by the calls among `nodes` (literal paths or parameter defaults)."""
     reads, writes = [], []
-    if tree is None:
-        return {"reads": reads, "writes": writes}
-    params: dict[str, str] = {}
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            a = node.args
-            for arg, default in zip(a.args[len(a.args) - len(a.defaults):], a.defaults):
-                if isinstance(literal(default), str):
-                    params[arg.arg] = literal(default)
-    for node in ast.walk(tree):
+    for node in nodes:
         if not isinstance(node, ast.Call):
             continue
         leaf = dotted(node.func).rsplit(".", 1)[-1] or (node.func.attr if isinstance(node.func, ast.Attribute) else "")
-        target = None
         if leaf == "open":
             target = _data_arg(node, params)
             mode = literal(node.args[1]) if len(node.args) > 1 else literal(keyword(node, "mode"))
             bucket = writes if isinstance(mode, str) and any(c in mode for c in "wax") else reads
-        elif leaf in _READ_CALLS or leaf == "load" and node.args:
+        elif leaf in _READ_CALLS or (leaf == "load" and node.args):
             target, bucket = _data_arg(node, params), reads
         elif leaf in _WRITE_CALLS:
             target, bucket = _data_arg(node, params), writes
@@ -128,6 +117,50 @@ def data_flow(trees: Trees, path: str) -> dict[str, list[str]]:
             continue
         if target and PurePosixPath(target).suffix and target not in bucket:
             bucket.append(target)
+    return reads, writes
+
+
+def _defaults(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> dict[str, str]:
+    a = fn.args
+    return {arg.arg: literal(d) for arg, d in zip(a.args[len(a.args) - len(a.defaults):], a.defaults)
+            if isinstance(literal(d), str)}
+
+
+def function_flows(trees: Trees, path: str) -> dict[str, dict[str, list[str]]]:
+    """Per function (and "<module>" for code outside functions): files read and written."""
+    tree = trees.get(path)
+    if tree is None:
+        return {}
+    flows: dict[str, dict[str, list[str]]] = {}
+    inside: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            sub = list(ast.walk(node))
+            inside.update(id(n) for n in sub)
+            reads, writes = _io(sub, _defaults(node))
+            flows[node.name] = {"reads": reads, "writes": writes}
+    reads, writes = _io([n for n in ast.walk(tree) if id(n) not in inside], {})
+    flows["<module>"] = {"reads": reads, "writes": writes}
+    return flows
+
+
+def data_flow(trees: Trees, path: str) -> dict[str, list[str]]:
+    """Files a script reads and writes: its own code, plus the imported project functions it calls."""
+    tree = trees.get(path)
+    if tree is None:
+        return {"reads": [], "writes": []}
+    own = function_flows(trees, path)
+    parts = list(own.values())
+    imports = ImportMap(trees.analysis, path, tree)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            target = imports.resolve(node.func)
+            if target and target[1]:
+                parts.append(function_flows(trees, target[0]).get(target[1], {}))
+    reads, writes = [], []
+    for part in parts:
+        reads += [r for r in part.get("reads", []) if r not in reads]
+        writes += [w for w in part.get("writes", []) if w not in writes]
     return {"reads": reads, "writes": writes}
 
 
@@ -142,14 +175,7 @@ def find_pipeline(trees: Trees) -> Pipeline:
     if len(numbers) == len(entries):
         return Pipeline(sorted(entries, key=lambda p: int(numbers[p])), "numbered")
 
-    flows = {}
-    for path in entries:   # a script and the project modules it imports
-        reads, writes = [], []
-        for module in [path] + sorted(nx.descendants(analysis.graph, path) if path in analysis.graph else []):
-            flow = data_flow(trees, module)
-            reads += [r for r in flow["reads"] if r not in reads]
-            writes += [w for w in flow["writes"] if w not in writes]
-        flows[path] = {"reads": reads, "writes": writes}
+    flows = {path: data_flow(trees, path) for path in entries}
     graph = nx.DiGraph()
     graph.add_nodes_from(entries)
     for a in entries:
