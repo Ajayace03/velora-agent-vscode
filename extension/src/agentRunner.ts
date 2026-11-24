@@ -400,7 +400,8 @@ export async function applyPlan(
     output.appendLine(`>>> Velora: applying plan ${planId} (${mode === 'git' ? 'git branch' : 'copy'} mode)`);
     const result = await withCore(context, output, apiKey, progress, token, core => core.request<ApplyResult>('apply', {
         planId, workDir: workDirFor(context, projectPath), fileMapping: fileMapping ?? null, mode,
-        verify: verifyOptions(), generate: generateOptions(),
+        verify: verifyOptions(),
+        generate: { ...generateOptions(), deepDocs: vscode.workspace.getConfiguration(SECTION).get('docs.depth') === 'deep' },
     }, token));
     if (result.status === 'success') {
         const r = result.result;

@@ -90,7 +90,7 @@ def _symbol(sym: Symbol, path: str, level: str = "###") -> list[str]:
     return out
 
 
-def package_page(name: str, modules: list[ModuleApi]) -> str:
+def package_page(name: str, modules: list[ModuleApi], summaries: dict[str, str] | None = None) -> str:
     title = "Top-level modules" if name == "modules" else f"`{name}`"
     out = [GENERATED_MARK, f"# {title}", "", f"[← Reference index](index.md)", ""]
     if len(modules) > 1:
@@ -99,6 +99,8 @@ def package_page(name: str, modules: list[ModuleApi]) -> str:
         out.append("")
     for api in modules:
         out += [f"## {api.module}", "", f"Source: {_link(api.path)}", "", api.doc or "_No module docstring._", ""]
+        if summaries and api.module in summaries:
+            out += [f"> {summaries[api.module]} _(AI-written, fact-checked)_", ""]
         constants = [s for s in api.symbols if s.kind == "constant"]
         if constants:
             out += ["| Constant | Value |", "|---|---|"]
@@ -206,10 +208,10 @@ def index_page(sheet: FactSheet, package_pages: dict[str, list[ModuleApi]]) -> s
     return "\n".join(out).rstrip() + "\n"
 
 
-def render_reference(sheet: FactSheet) -> dict[str, str]:
-    """Relative path (under docs/reference/) -> Markdown."""
+def render_reference(sheet: FactSheet, summaries: dict[str, str] | None = None) -> dict[str, str]:
+    """Relative path (under docs/reference/) -> Markdown. `summaries`: module -> AI summary (deep docs)."""
     package_pages = pages(sheet)
-    files = {f"{name}.md": package_page(name, modules) for name, modules in package_pages.items()}
+    files = {f"{name}.md": package_page(name, modules, summaries) for name, modules in package_pages.items()}
     if sheet.routes:
         files["endpoints.md"] = endpoints_page(sheet)
     if sheet.cli:

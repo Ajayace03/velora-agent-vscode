@@ -256,6 +256,19 @@
             "projectDocs": true
           }
         },
+        "velora.docs.depth": {
+          "type": "string",
+          "enum": [
+            "standard",
+            "deep"
+          ],
+          "default": "standard",
+          "enumDescriptions": [
+            "Docs from the code plus one short AI call for the description and features.",
+            "Also docs/ARCHITECTURE.md, folder guides and module summaries: one more AI call (about 1-2.5k tokens), fact-checked against the code. Skipped offline."
+          ],
+          "markdownDescription": "How much Velora writes about the project. `deep` adds an architecture overview, folder guides and module summaries; every name they mention is checked against the code and sentences naming things that don't exist are removed."
+        },
         "ai-project-refactorer.googleApiKey": {
           "type": "string",
           "default": "",

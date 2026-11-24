@@ -99,11 +99,14 @@ GENERATED_KINDS = ("pyproject", "importContract", "ci", "preCommit", "envExample
 def _add_generate_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--no-generate", action="append", default=[], choices=GENERATED_KINDS, metavar="KIND",
                         help="Do not generate this file (repeatable): " + ", ".join(GENERATED_KINDS) + ".")
+    parser.add_argument("--deep-docs", action="store_true",
+                        help="One more AI call: docs/ARCHITECTURE.md, folder guides and module summaries,\n"
+                             "fact-checked against the code (about 1-2.5k more tokens).")
 
 
 def _generate_options(args: argparse.Namespace):
     from velora.generate import GenerateOptions
-    return GenerateOptions.from_dict({kind: False for kind in args.no_generate})
+    return GenerateOptions.from_dict({**{kind: False for kind in args.no_generate}, "deepDocs": args.deep_docs})
 
 
 def _verify_options(args: argparse.Namespace):

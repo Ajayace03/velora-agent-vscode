@@ -40,11 +40,12 @@ class GenerateOptions:
     package_docstrings: bool = True  # describe each package in the __init__.py Velora created
     data_docs: bool = True           # data dictionary, notebook index, model card
     project_docs: bool = True        # CHANGELOG.md, CONTRIBUTING.md, CITATION.cff (research)
+    deep_docs: bool = False          # one more AI call: docs/ARCHITECTURE.md, folder guides, module summaries
 
     _KEYS = {"pyproject": "pyproject", "importContract": "import_contract", "ci": "ci", "preCommit": "pre_commit",
              "envExample": "env_example", "agentsMd": "agents_md", "testSkeleton": "test_skeleton",
              "migration": "migration", "reference": "reference", "packageDocstrings": "package_docstrings",
-             "dataDocs": "data_docs", "projectDocs": "project_docs"}
+             "dataDocs": "data_docs", "projectDocs": "project_docs", "deepDocs": "deep_docs"}
 
     @classmethod
     def from_dict(cls, data: dict | None) -> "GenerateOptions":

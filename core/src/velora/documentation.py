@@ -23,7 +23,7 @@ from velora.generate.readme import (
     VELORA_FOOTER, ReadmeInputs, fallback_description, fallback_features, facts_for_prompt, render_project_readme,
 )
 from velora.generate import GenerateOptions, GenerationContext, fill_description, generate_project_files
-from velora.docs_writer import _purposes
+from velora.docs_writer import _purposes, mermaid_diagram
 from velora.docs_writer import (
     DOCS_EXPECTED_OUTPUT, DOCS_THINKING, DocsContext, DocsProse, build_context, render_readme,
     render_workflow,
@@ -275,13 +275,15 @@ class DocumentationAgent:
     short AI call for prose (skipped offline or when it would exceed the token budget)."""
 
     def __init__(self, project_root: Path, analysis: dict, phase1_metadata: dict, project_name: str,
-                 offline: bool = False, prose: DocsProse | None = None):
+                 offline: bool = False, prose: DocsProse | None = None, deep: bool = False):
         self.project_root = project_root
         self.analysis = analysis
         self.phase1_metadata = phase1_metadata
         self.project_name = project_name
         self.offline = offline
         self.given_prose = prose      # written by the calling agent (MCP host mode): no AI call
+        self.deep = deep              # velora.docs.depth = "deep": one more call for ARCHITECTURE.md
+        self.deep_docs = None         # fact-checked DeepDocs, when the call ran
         self.prose: DocsProse | None = None
 
     LINKS = (("docs/reference/index.md", "API reference: every module, class and function, plus endpoints, "
@@ -320,10 +322,49 @@ class DocumentationAgent:
             except ProviderError as e:
                 print(f"ℹ️ {e} Writing the documentation from templates.")
         self.prose = prose
+        if self.deep and sheet is not None:
+            self._deep_docs(ctx, sheet)
         self._write_readme(self._project_readme(ctx, prose, sheet))
         self._write_workflow_doc(render_workflow(ctx, prose))
         source = " (with your prose)." if self.given_prose else " (with AI prose)." if prose else " (from templates)."
         print("✅ Documentation generated" + source)
+
+    def _deep_docs(self, ctx: DocsContext, sheet) -> None:
+        if self.given_prose is not None or self.offline:
+            print("ℹ️ Deep docs need an AI model; skipped (offline or host-agent mode).")
+            return
+        from velora.analysis import analyze_project
+        from velora.generate import deepdocs
+        from velora.generate.reference import REFERENCE_DIR, render_reference
+        from velora.generate.templates import GENERATED_MARK
+        analysis = analyze_project(self.project_root)
+        try:
+            answer = llm.complete(deepdocs.build_prompt(sheet, analysis, ctx.name), schema=deepdocs.DeepDocs,
+                                  thinking=deepdocs.DEEP_THINKING, expected_output=deepdocs.DEEP_EXPECTED_OUTPUT,
+                                  step="Deep documentation").parsed
+        except ProviderError as e:
+            print(f"ℹ️ {e} Skipped the deep docs.")
+            return
+        checked = deepdocs.fact_check(answer, sheet, analysis)
+        self.deep_docs = checked
+        for note in checked.dropped:
+            print(f"✂️ Removed (not in the code): {note}")
+        target = self.project_root / deepdocs.ARCHITECTURE_DOC
+        if target.exists() and GENERATED_MARK not in target.read_text(encoding="utf-8", errors="replace"):
+            print(f"👉 Kept the existing {deepdocs.ARCHITECTURE_DOC}.")
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(deepdocs.architecture_page(checked, mermaid_diagram(ctx), ctx.name), encoding="utf-8")
+            print(f"Created: {deepdocs.ARCHITECTURE_DOC} ({len(checked.dropped)} sentence(s) removed by the fact check)")
+        reference = self.project_root / REFERENCE_DIR
+        pages = sorted(reference.glob("*.md")) if reference.is_dir() else []
+        if checked.module_summaries and pages and all(GENERATED_MARK in p.read_text(encoding="utf-8") for p in pages):
+            for name, text in render_reference(sheet, checked.module_summaries).items():
+                (reference / name).write_text(text, encoding="utf-8")
+        improved = deepdocs.improve_package_docstrings(self.project_root, checked.folder_guides)
+        if improved:
+            print(f"Updated: {improved} package docstring(s) with the folder guides")
+        ctx.links.insert(0, (deepdocs.ARCHITECTURE_DOC, "how the parts fit together (AI-written, fact-checked)"))
 
     def _fact_sheet(self, ctx: DocsContext):
         try:
@@ -347,6 +388,8 @@ class DocumentationAgent:
             ctx.name, sheet)
         features = [f.strip() for f in (prose.features if prose else []) if f.strip()] or fallback_features(sheet)
         purposes = {folder: purpose for folder, purpose in _purposes(ctx, prose).items() if folder != "."}
+        if self.deep_docs is not None:   # deeper folder guides, fact-checked
+            purposes.update({f: g.split(". ")[0].rstrip(".") + "." for f, g in self.deep_docs.folder_guides.items()})
         remote = ((self.phase1_metadata.get('git_info') or {}).get('remote')
                   if isinstance(self.phase1_metadata.get('git_info'), dict) else None)
         return render_project_readme(ReadmeInputs(
@@ -547,7 +590,8 @@ def execute_phase3(work_dir: Path, output_root: Path, run_entry_points: bool = F
         generated_out.extend(generated)
 
     # Step 3: Generate comprehensive documentation
-    docs = DocumentationAgent(output_root, analysis, phase1_metadata, project_name, offline, prose)
+    docs = DocumentationAgent(output_root, analysis, phase1_metadata, project_name, offline, prose,
+                              deep=bool(generate and generate.deep_docs))
     docs.generate_documentation()
     if any(g["path"] == "pyproject.toml" and g["status"] == "created" for g in generated):
         fill_description(output_root, docs.prose.description if docs.prose else None)
