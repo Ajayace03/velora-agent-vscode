@@ -32,7 +32,7 @@ MAX_LISTED_MOVES = 150
 
 INSTRUCTIONS = """Velora restructures and documents Python projects; it never writes application code.
 Workflow: velora_analyze -> (optional) answer its planningPrompt with velora_plan -> velora_apply -> check the
-verification -> velora_undo if needed. Planning, rewriting imports, verification and generated files are local
+verification -> velora_undo if needed. Later: velora_sync places new files, velora_update_docs refreshes the docs. Planning, rewriting imports, verification and generated files are local
 and cost no tokens; only you think about folder names and README prose. Prefer mode "git" in a clean git repository
 (one commit on a new branch), otherwise "copy" (writes <project>/structured_project, the original is untouched)."""
 
@@ -90,6 +90,32 @@ TOOLS = [
      "inputSchema": {"type": "object", "required": ["projectPath"], "additionalProperties": False,
                      "properties": {"projectPath": _PROJECT, "runId": {"type": "string"}}},
      "annotations": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": True, "openWorldHint": False}},
+    {"name": "velora_update_docs", "title": "Update the docs",
+     "description": "Rebuilds Velora's docs from the code as it is now, without moving files: README.md, "
+                    "PROJECT_WORKFLOW.md, docs/reference/, data/notebook/model docs and package docstrings. Only "
+                    "files Velora wrote are refreshed (docs written by people are kept). Runs the docs check and "
+                    "returns its problems. Pass docs (matching docsSchema) to write the README prose yourself. "
+                    "Undo with velora_undo.",
+     "inputSchema": {"type": "object", "required": ["projectPath"], "additionalProperties": False,
+                     "properties": {"projectPath": _PROJECT,
+                                    "docs": {"type": "object", "description": "Optional README prose you wrote, "
+                                                                              "matching docsSchema."}}},
+     "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}},
+    {"name": "velora_sync", "title": "Place new files",
+     "description": "For a project Velora already restructured: finds new files that are out of place (loose "
+                    "modules, tests, notebooks, data) and moves them into the existing layout, rewriting imports, "
+                    "then verifies and repairs like velora_apply. Files already in the layout never move. Use "
+                    "dryRun to see the placements first. Undo with velora_undo.",
+     "inputSchema": {"type": "object", "required": ["projectPath"], "additionalProperties": False,
+                     "properties": {
+                         "projectPath": _PROJECT,
+                         "dryRun": {"type": "boolean", "default": False, "description": "Only list the placements."},
+                         "mode": {"type": "string", "enum": ["auto", "git", "inplace"], "default": "auto",
+                                  "description": "auto: a commit on a new branch in a clean git repository, "
+                                                 "else in place with backups."},
+                         "placements": {"type": "object", "additionalProperties": {"type": "string"},
+                                        "description": "Optional edited placements: new file -> destination."}}},
+     "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False}},
     {"name": "velora_history", "title": "List runs",
      "description": "Lists Velora's runs for a project (applied, undone, failed).",
      "inputSchema": {"type": "object", "required": ["projectPath"], "additionalProperties": False,
@@ -218,6 +244,40 @@ def tool_undo(args: dict, emit) -> dict:
     return undo_run(work_dir_for(str(project), None), args.get("runId"))
 
 
+def tool_update_docs(args: dict, emit) -> dict:
+    from velora.docs_update import update_docs
+    project = _project(args)
+    docs = args.get("docs")
+    if docs is not None and not isinstance(docs, dict):
+        raise ToolError("docs must be an object matching docsSchema.")
+    try:
+        result = update_docs(str(project), emit, offline=True, prose=docs)
+    except ValueError as e:
+        raise ToolError(str(e)) from e
+    return {**result, "docsSchema": docs_schema() if docs is None else None,
+            "next": "Fix the docsCheck problems, or call velora_undo to restore the previous docs."}
+
+
+def tool_sync(args: dict, emit) -> dict:
+    from velora.sync import apply_sync
+    project = _project(args)
+    placements = args.get("placements")
+    if placements is not None and not (isinstance(placements, dict) and all(isinstance(v, str) for v in placements.values())):
+        raise ToolError("placements must map new files to paths.")
+    try:
+        result = apply_sync(str(project), emit, mode=args.get("mode") or "auto", placements=placements,
+                            dry_run=bool(args.get("dryRun")), offline=True)
+    except ValueError as e:
+        raise ToolError(str(e)) from e
+    v = result.get("verification") or {}
+    out = {k: result.get(k) for k in ("placements", "reasons", "left", "note", "applied", "runId", "mode", "branch",
+                                      "commit", "rewritten")}
+    if result.get("applied"):
+        out["verification"] = {"passed": v.get("passed"), "newErrors": v.get("newErrors", 0),
+                               "newProblems": (v.get("newProblems") or [])[:20], "repairs": v.get("repairs", [])}
+    return out
+
+
 def tool_history(args: dict, emit) -> dict:
     project = _project(args)
     return {"runs": list_runs(work_dir_for(str(project), None))}
@@ -226,6 +286,7 @@ def tool_history(args: dict, emit) -> dict:
 HANDLERS: dict[str, Callable[[dict, Any], dict]] = {
     "velora_analyze": tool_analyze, "velora_plan": tool_plan, "velora_apply": tool_apply,
     "velora_verify": tool_verify, "velora_undo": tool_undo, "velora_history": tool_history,
+    "velora_update_docs": tool_update_docs, "velora_sync": tool_sync,
 }
 
 

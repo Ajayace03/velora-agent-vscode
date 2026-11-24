@@ -18,7 +18,9 @@ velora run --project-path path/to/project --persona Student --offline   # no AI,
 velora estimate --project-path path/to/project --persona Developer      # expected AI tokens
 velora plan --project-path path/to/project --persona Developer --offline # plan only (prints planId)
 velora apply --project-path path/to/project --plan-id <planId> --mode git # apply on a new branch
-velora undo --project-path path/to/project                              # undo the last run
+velora docs --project-path path/to/project --offline                   # update Velora's docs from the code
+velora sync --project-path path/to/project --dry-run                   # where new files would go (drop --dry-run to move them)
+velora undo --project-path path/to/project                              # undo the last run (restructure, sync or docs)
 velora verify --project-path path/to/project --run-tests                # check the last run again (0 = no new problems)
 velora history --project-path path/to/project
 velora rpc                           # JSON-RPC over stdio (used by the extension)
@@ -32,6 +34,8 @@ Providers: Gemini by default (`GOOGLE_API_KEY`); any OpenAI-compatible server wi
 The restructured project is written to `<project>/structured_project`; the original files are not changed.
 
 Every apply is verified against the original project: only problems the restructure introduced count, and broken imports are repaired automatically. `--import-smoke` and `--run-tests` add checks that run the project's code (on a scratch copy, with the project's `.venv`/`venv`/`env` Python or `--project-python`); `--type-checker off` skips pyright/basedpyright.
+
+Later, as the code changes: `velora docs` rebuilds the README, API reference and data/notebook/model docs from the code without moving anything (only files Velora wrote are refreshed; every change is backed up for `velora undo`), and `velora sync` moves new files that are out of place (loose modules, tests, notebooks, data) into the existing layout, rewriting imports and verifying the result: a commit on a new branch in a clean git repository (`--mode auto`, the default), otherwise in place with backups.
 
 It also generates `pyproject.toml`, a CI workflow, a pre-commit config, `.env.example`, `AGENTS.md`, `MIGRATION.md` and a smoke test from templates (never overwriting existing files); `--no-generate KIND` turns one off (`pyproject`, `importContract`, `ci`, `preCommit`, `envExample`, `agentsMd`, `testSkeleton`, `migration`).
 
@@ -61,8 +65,10 @@ uv pip compile pyproject.toml --universal --python-version 3.11 --generate-hashe
 | `verify/` | Checks run on the original (baseline) and the result: built-in syntax/imports/names, ruff, pyright, opt-in import smoke test and pytest; only new findings count |
 | `repair.py` | Fixes imports the restructure broke: local lookups first, then one AI call choosing between candidates |
 | `generate/` | Project files from templates (pyproject, CI, pre-commit, .env.example, AGENTS.md, MIGRATION.md, smoke test) and local dependency detection |
+| `docs_update.py` | `velora docs`: rebuilds Velora's docs from the code without moving files; backups for undo |
+| `sync.py` | `velora sync`: places new files in an already-restructured project, verified, undoable |
 | `evaluation.py` | `velora eval`: runs the corpus (and a generated 700-file repository) per model; success rates, tokens, time; recommends the default |
-| `mcp_server.py` | MCP server: velora_analyze / plan / apply / verify / undo / history |
+| `mcp_server.py` | MCP server: velora_analyze / plan / apply / verify / sync / update_docs / undo / history |
 | `host.py` | Host-agent mode: the calling agent answers the planning prompt instead of a model |
 | `verification.py` | Baseline, verify, repair and report, used by `apply_plan` and `velora verify` |
 | `discovery.py` / `restructure.py` / `documentation.py` | Phases 1–3 |

@@ -36,6 +36,8 @@ from velora.common import (
 )
 
 REPORT_DIR_NAME = "_refactor_report"
+# Written after the tree is drawn: left out so the tree is the same on every run.
+_OWN_DOCS = {"README.md", "README.original.md", "PROJECT_WORKFLOW.md"}
 
 
 def project_python_files(root: Path) -> list[Path]:
@@ -412,7 +414,7 @@ class DocumentationAgent:
         shown_dirs = set()
         for path in iter_project_files(self.project_root):
             rel = path.relative_to(self.project_root)
-            if rel.parts[0] == REPORT_DIR_NAME or rel.name.startswith('.velora'):
+            if rel.parts[0] == REPORT_DIR_NAME or rel.name.startswith('.velora') or rel.as_posix() in _OWN_DOCS:
                 continue
             for depth in range(len(rel.parts) - 1):
                 folder = rel.parts[:depth + 1]
@@ -429,15 +431,20 @@ class DocumentationAgent:
         """Write README.md, keeping any existing one as README.original.md."""
         readme_path = self.project_root / 'README.md'
         backup = self.project_root / 'README.original.md'
-        if readme_path.exists() and not backup.exists():
+        if readme_path.exists() and not backup.exists() and \
+                VELORA_FOOTER not in readme_path.read_text(encoding='utf-8', errors='replace'):
             readme_path.replace(backup)
             print("Kept the project's existing README as README.original.md")
         readme_path.write_text(content, encoding='utf-8')
         print("Created: README.md")
 
     def _write_workflow_doc(self, content: str):
-        """Write PROJECT_WORKFLOW.md file."""
-        (self.project_root / 'PROJECT_WORKFLOW.md').write_text(content, encoding='utf-8')
+        """Write PROJECT_WORKFLOW.md (unless someone else wrote one)."""
+        path = self.project_root / 'PROJECT_WORKFLOW.md'
+        if path.exists() and not path.read_text(encoding='utf-8', errors='replace').startswith('# Project Workflow'):
+            print("👉 Kept the existing PROJECT_WORKFLOW.md (not written by Velora).")
+            return
+        path.write_text(content, encoding='utf-8')
         print("Created: PROJECT_WORKFLOW.md")
 
 # -----------------------------------------------------------------------------
@@ -537,6 +544,26 @@ def _read_requirements(project_root: Path) -> list[str]:
     return [line.strip() for line in lines if line.strip() and not line.strip().startswith(('#', '-'))]
 
 
+def write_docs(root: Path, context: GenerationContext, generate: GenerateOptions | None, offline: bool,
+               prose: DocsProse | None, phase1_metadata: dict, project_name: str,
+               analysis: dict | None = None) -> tuple[list[dict], "DocumentationAgent"]:
+    """The generated project files and the docs (README, PROJECT_WORKFLOW.md, reference, data
+    docs...). Shared by a full run and `velora docs` (which turns off the non-docs files)."""
+    analysis = analysis or CodeAnalyzer(root).analyze_project()
+    if not context.project_name:
+        context.project_name = project_name
+    git_info = phase1_metadata.get("git_info")
+    if not context.remote and isinstance(git_info, dict):
+        context.remote = git_info.get("remote")
+    generated, _ = generate_project_files(root, context, generate)
+    docs = DocumentationAgent(root, analysis, phase1_metadata, project_name, offline, prose,
+                              deep=bool(generate and generate.deep_docs))
+    docs.generate_documentation()
+    if any(g["path"] == "pyproject.toml" and g["status"] == "created" for g in generated):
+        fill_description(root, docs.prose.description if docs.prose else None)
+    return generated, docs
+
+
 def execute_phase3(work_dir: Path, output_root: Path, run_entry_points: bool = False,
                    issues_out: list[str] | None = None, offline: bool = False,
                    generation: GenerationContext | None = None, generate: GenerateOptions | None = None,
@@ -580,21 +607,9 @@ def execute_phase3(work_dir: Path, output_root: Path, run_entry_points: bool = F
     # files (pyproject.toml, CI, pre-commit, .env.example, AGENTS.md, MIGRATION.md, tests)
     MissingFileGenerator(output_root, analysis, project_name, _read_requirements(output_root)).generate_missing_files()
     context = generation or GenerationContext(project_name=project_name)
-    if not context.project_name:
-        context.project_name = project_name
-    git_info = phase1_metadata.get("git_info")
-    if not context.remote and isinstance(git_info, dict):
-        context.remote = git_info.get("remote")
-    generated, _ = generate_project_files(output_root, context, generate)
+    generated, _ = write_docs(output_root, context, generate, offline, prose, phase1_metadata, project_name, analysis)
     if generated_out is not None:
         generated_out.extend(generated)
-
-    # Step 3: Generate comprehensive documentation
-    docs = DocumentationAgent(output_root, analysis, phase1_metadata, project_name, offline, prose,
-                              deep=bool(generate and generate.deep_docs))
-    docs.generate_documentation()
-    if any(g["path"] == "pyproject.toml" and g["status"] == "created" for g in generated):
-        fill_description(output_root, docs.prose.description if docs.prose else None)
 
     # Step 4: Run smoke tests
     success, issues = SmokeTestSuite(output_root, analysis, run_entry_points).run_smoke_tests()

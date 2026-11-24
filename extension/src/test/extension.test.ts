@@ -5,8 +5,8 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import {
-    GENERATED_KINDS, describeVerification, generateOptions, parseAgentInput, parseEditedMapping, providerSettings,
-    resolveInside, verifyOptions,
+    DocsUpdateResult, GENERATED_KINDS, defaultMode, describeDocsUpdate, describeVerification, generateOptions,
+    parseAgentInput, parseEditedMapping, providerSettings, resolveInside, verifyOptions,
 } from '../agentRunner';
 import { McpRegistration, manualConfig, serverCommand } from '../mcp';
 import { CoreClient, CoreError } from '../coreClient';
@@ -33,10 +33,24 @@ suite('Velora extension', () => {
 
         const commands = await vscode.commands.getCommands(true);
         for (const id of ['velora.start', 'velora.setApiKey', 'velora.undo', 'velora.reviewChanges', 'velora.verify',
-            'velora.setupMcp', 'velora.setOpenAIKey',
+            'velora.setupMcp', 'velora.setOpenAIKey', 'velora.updateDocs', 'velora.sync', 'velora.openWalkthrough',
             'ai-project-refactorer.start', 'ai-project-refactorer.setApiKey']) {
             assert.ok(commands.includes(id), `${id} should be registered`);
         }
+    });
+
+    test('contributes a walkthrough whose pages are packaged', () => {
+        const extension = vscode.extensions.getExtension(EXTENSION_ID)!;
+        const walkthroughs = extension.packageJSON.contributes.walkthroughs as
+            { id: string; steps: { id: string; media: { markdown: string } }[] }[];
+        assert.strictEqual(walkthroughs[0].id, 'velora.gettingStarted');
+        assert.deepStrictEqual(walkthroughs[0].steps.map(step => step.id),
+            ['provider', 'restructure', 'review', 'keepCurrent', 'agents']);
+        for (const step of walkthroughs[0].steps) {
+            assert.ok(fs.existsSync(path.join(extension.extensionPath, step.media.markdown)), step.media.markdown);
+        }
+        const ignored = fs.readFileSync(path.join(extension.extensionPath, '.vscodeignore'), 'utf8');
+        assert.ok(!/^media/m.test(ignored), 'media/ must be packaged');
     });
 
     test('opens a single form panel, also through the 1.x command ID', async () => {
@@ -158,6 +172,28 @@ suite('verification helpers', () => {
         } finally {
             await config.update('generate', undefined, vscode.ConfigurationTarget.Global);
         }
+    });
+
+    test('defaultMode reads velora.defaultMode', async () => {
+        const config = vscode.workspace.getConfiguration(SECTION);
+        assert.strictEqual(defaultMode(), 'copy');
+        await config.update('defaultMode', 'git', vscode.ConfigurationTarget.Global);
+        try {
+            assert.strictEqual(defaultMode(), 'git');
+        } finally {
+            await config.update('defaultMode', undefined, vscode.ConfigurationTarget.Global);
+        }
+    });
+
+    test('describeDocsUpdate', () => {
+        const base: DocsUpdateResult = { runId: 'd1', projectPath: '/p', persona: 'Developer', created: ['a.md'],
+            updated: ['README.md', 'b.md'], kept: [], docsCheck: { problems: [] }, deep: false,
+            usage: { inputTokens: 0, outputTokens: 0, thinkingTokens: 0, totalTokens: 0, calls: 0 }, offline: true };
+        assert.strictEqual(describeDocsUpdate(base), 'Docs updated: 1 created, 2 updated. The docs check passed.');
+        assert.match(describeDocsUpdate({ ...base, docsCheck: { problems: [{ path: 'a', code: 'broken-link', message: 'x' }] } }),
+            /found 1 problem/);
+        assert.strictEqual(describeDocsUpdate({ ...base, runId: null, created: [], updated: [] }),
+            'The docs are already up to date.');
     });
 
     test('describeVerification', () => {
@@ -365,6 +401,47 @@ suite('CoreClient (real core)', function () {
             const undone = await client.request<{ runId: string }>('undo', { workDir: work });
             assert.strictEqual(undone.runId, applied.runId);
             assert.ok(!fs.existsSync(path.join(project, 'structured_project')));
+            await client.request('shutdown');
+        } finally {
+            client.dispose();
+            removeTemp(tmp);
+        }
+    });
+
+    test('sync places a new file and updateDocs refreshes the docs; both undo', async function () {
+        if (!pythonPath) {
+            this.skip();
+        }
+        this.timeout(180000);
+        const { tmp, project, work } = makeProject();
+        const outWork = path.join(tmp, 'out-work');
+        const client = new CoreClient({ pythonPath: pythonPath!, corePath, cwd: os.tmpdir(), env: { GOOGLE_API_KEY: '' } });
+        try {
+            await client.request('initialize', {});
+            const plan = await client.request<{ planId: string }>('plan', {
+                projectPath: project, workDir: work, persona: 'Student', painPoints: 'messy', useCases: 'tidy', offline: true,
+            });
+            const applied = await client.request<{ outputPath: string }>('apply', {
+                planId: plan.planId, workDir: work, mode: 'copy', verify: { typeChecker: 'off' },
+            });
+            const output = applied.outputPath;
+            fs.writeFileSync(path.join(output, 'extra.py'), 'def more():\n    return 2\n');
+            const dry = await client.request<{ placements: Record<string, string>; applied: boolean }>('sync', {
+                projectPath: output, workDir: outWork, dryRun: true,
+            });
+            assert.deepStrictEqual(Object.keys(dry.placements), ['extra.py']);
+            assert.strictEqual(dry.applied, false);
+            const synced = await client.request<{ placements: Record<string, string>; mode: string; runId: string }>('sync', {
+                projectPath: output, workDir: outWork, placements: dry.placements, verify: { typeChecker: 'off' },
+            });
+            assert.strictEqual(synced.mode, 'inplace');
+            assert.ok(fs.existsSync(path.join(output, synced.placements['extra.py'])));
+            const docs = await client.request<DocsUpdateResult>('updateDocs', { projectPath: output, workDir: outWork, offline: true });
+            assert.ok(docs.updated.includes('README.md'), JSON.stringify(docs));
+            assert.deepStrictEqual(docs.docsCheck.problems, []);
+            await client.request('undo', { workDir: outWork });
+            await client.request('undo', { workDir: outWork });
+            assert.ok(fs.existsSync(path.join(output, 'extra.py')), 'undo moves the file back');
             await client.request('shutdown');
         } finally {
             client.dispose();

@@ -132,6 +132,18 @@ class HostModeTests(unittest.TestCase):
         self.assertIn("A shop. It sells things.", (out / "README.md").read_text(encoding="utf-8"))
         self.assertIn("pyproject.toml", r["generated"])
 
+        (out / "newmod.py").write_text("X = 1\n", encoding="utf-8")
+        synced = self.s.call("velora_sync", {"projectPath": str(out), "dryRun": True})["structuredContent"]
+        self.assertEqual(list(synced["placements"]), ["newmod.py"])
+        self.assertFalse(synced["applied"])
+        updated = self.s.call("velora_update_docs", {"projectPath": str(out), "docs": dict(
+            docs, description="A shop, now documented again.")})["structuredContent"]
+        self.assertIn("README.md", updated["updated"])
+        self.assertEqual(updated["usage"]["calls"], 0)
+        self.assertIn("now documented again", (out / "README.md").read_text(encoding="utf-8"))
+        self.s.call("velora_undo", {"projectPath": str(out)})
+        self.assertIn("A shop. It sells things.", (out / "README.md").read_text(encoding="utf-8"))
+
         bad_docs = self.s.call("velora_apply", {"projectPath": str(project), "planId": planned["planId"],
                                                 "docs": {"features": "not a list"}})
         self.assertTrue(bad_docs["isError"])

@@ -153,6 +153,42 @@ export interface ApplyResult {
     generated: GeneratedFile[];
 }
 
+/** What the core's `updateDocs` method returns: the docs rebuilt from the code, nothing moved. */
+export interface DocsUpdateResult {
+    runId: string | null;            // null: nothing changed, so there is nothing to undo
+    projectPath: string;
+    persona: string;
+    created: string[];
+    updated: string[];
+    kept: string[];
+    docsCheck: { problems: { path: string; code: string; message: string }[] };
+    deep: boolean;
+    usage: TokenUsage;
+    offline: boolean;
+}
+
+/** What the core's `sync` method returns: where new files go and, once applied, the run. */
+export interface SyncResult {
+    projectPath: string;
+    persona: string;
+    codeRoot: string;
+    placements: Record<string, string>;
+    reasons: Record<string, string>;
+    left: { path: string; why: string }[];
+    note: string;
+    applied: boolean;
+    runId?: string;
+    mode?: 'git' | 'inplace';
+    branch?: string | null;
+    originalBranch?: string | null;
+    commit?: string | null;
+    rewritten?: string[];
+    verification?: Verification;
+}
+
+/** Docs kinds `velora.generate` can turn off for "Update Docs" (the others are not docs). */
+const DOCS_KINDS = ['envExample', 'agentsMd', 'reference', 'packageDocstrings', 'dataDocs', 'projectDocs'] as const;
+
 export type Outcome<T> =
     | { status: 'success'; result: T }
     | { status: 'cancelled' }
@@ -409,6 +445,63 @@ export async function applyPlan(
             + (r.budget?.limit ? ` of a ${r.budget.limit}-token budget` : '');
         output.appendLine(`>>> Velora finished successfully! (${usage})`);
         output.appendLine(`>>> ${describeVerification(r.verification)}`);
+    }
+    return result;
+}
+
+/** The apply mode the review panel preselects (`velora.defaultMode`). */
+export function defaultMode(): ApplyMode {
+    return vscode.workspace.getConfiguration(SECTION).get<string>('defaultMode') === 'git' ? 'git' : 'copy';
+}
+
+/** One line for notifications and the output channel. */
+export function describeDocsUpdate(r: DocsUpdateResult): string {
+    if (!r.created.length && !r.updated.length) {
+        return 'The docs are already up to date.';
+    }
+    const problems = r.docsCheck.problems.length;
+    return `Docs updated: ${r.created.length} created, ${r.updated.length} updated.`
+        + (problems ? ` The docs check found ${problems} problem(s).` : ' The docs check passed.');
+}
+
+/** Rebuilds Velora's docs in a project from its code (README, reference, data docs...). Nothing moves. */
+export async function updateDocs(
+    context: vscode.ExtensionContext, output: vscode.OutputChannel, projectPath: string, apiKey: string | undefined,
+    progress: vscode.Progress<{ message?: string }>, token: vscode.CancellationToken,
+): Promise<Outcome<DocsUpdateResult>> {
+    output.show(true);
+    output.appendLine(`>>> Velora: updating the docs in ${projectPath}`);
+    const generate = generateOptions();
+    const result = await withCore(context, output, apiKey, progress, token, core => core.request<DocsUpdateResult>(
+        'updateDocs', {
+            projectPath, workDir: workDirFor(context, projectPath), offline: isOffline(),
+            deep: vscode.workspace.getConfiguration(SECTION).get('docs.depth') === 'deep',
+            turnedOff: DOCS_KINDS.filter(kind => !generate[kind]),
+        }, token));
+    if (result.status === 'success') {
+        output.appendLine(`>>> ${describeDocsUpdate(result.result)}`);
+    }
+    return result;
+}
+
+/**
+ * Places new files in a project Velora already restructured. With dryRun only the
+ * placements come back; otherwise the chosen ones are applied (a commit on a new branch in a
+ * clean git repository, else in place with backups) and verified. Repairs are local (no AI).
+ */
+export async function syncProject(
+    context: vscode.ExtensionContext, output: vscode.OutputChannel, projectPath: string, dryRun: boolean,
+    placements: Record<string, string> | undefined,
+    progress: vscode.Progress<{ message?: string }>, token: vscode.CancellationToken,
+): Promise<Outcome<SyncResult>> {
+    output.show(true);
+    output.appendLine(`>>> Velora: ${dryRun ? 'looking for new files in' : 'placing new files in'} ${projectPath}`);
+    const result = await withCore(context, output, undefined, progress, token, core => core.request<SyncResult>('sync', {
+        projectPath, workDir: workDirFor(context, projectPath), dryRun, placements: placements ?? null,
+        verify: verifyOptions(), offline: true,
+    }, token));
+    if (result.status === 'success' && result.result.applied) {
+        output.appendLine(`>>> ${describeVerification(result.result.verification)}`);
     }
     return result;
 }

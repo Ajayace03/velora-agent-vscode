@@ -3,6 +3,8 @@
     velora run       plan and apply in one go (copy mode by default, --mode git for a branch)
     velora plan      plan only; prints the plan (nothing is changed)
     velora apply     apply a saved plan (--plan-id), in copy or git mode
+    velora docs      update Velora's docs from the code (nothing moves; undo with velora undo)
+    velora sync      place new files in an already-restructured project
     velora undo      undo the last run (or --run-id)
     velora verify    check the last run's result again (exit code 0 = no new problems)
     velora history   list runs
@@ -158,6 +160,29 @@ def main(argv: list[str] | None = None) -> None:
     _add_work_args(undo)
     undo.add_argument("--run-id")
 
+    docs = commands.add_parser("docs", help="Update Velora's docs from the code as it is now (nothing moves).",
+                               formatter_class=argparse.RawTextHelpFormatter)
+    _add_work_args(docs)
+    docs.add_argument("--offline", action="store_true", help="Template docs only: no AI call.")
+    docs.add_argument("--deep-docs", action="store_true", help="Also write docs/ARCHITECTURE.md (one more AI call).")
+    docs.add_argument("--persona", choices=PERSONAS, default=None, help="Default: the persona of the last run.")
+    docs.add_argument("--model", default=None, help="Model ID (default: VELORA_MODEL).")
+    docs.add_argument("--no-generate", action="append", default=[], metavar="KIND",
+                      choices=("envExample", "agentsMd", "reference", "packageDocstrings", "dataDocs", "projectDocs"),
+                      help="Do not write this kind of doc (repeatable).")
+
+    sync = commands.add_parser("sync", help="Place new files in a project Velora already restructured.",
+                               formatter_class=argparse.RawTextHelpFormatter)
+    _add_work_args(sync)
+    sync.add_argument("--dry-run", action="store_true", help="Only list where the new files would go.")
+    sync.add_argument("--mode", choices=("auto", "git", "inplace"), default="auto",
+                      help="auto: a commit on a new branch in a clean git repository, else in place (default).\n"
+                           "git: always a new branch (needs a clean working tree).\n"
+                           "inplace: move files in place; originals are backed up for velora undo.")
+    sync.add_argument("--persona", choices=PERSONAS, default=None, help="Default: the persona of the last run.")
+    sync.add_argument("--mapping-file", help="JSON file with edited {new file: destination} placements.")
+    _add_verify_args(sync)
+
     history = commands.add_parser("history", help="List runs.")
     _add_work_args(history)
 
@@ -251,6 +276,28 @@ def main(argv: list[str] | None = None) -> None:
         code = _guarded(lambda: pipeline.verify_run(pipeline.work_dir_for(args.project_path, args.work_dir),
                                                     args.run_id, _verify_options(args)), passed_key="passed")
         sys.exit(code)
+    elif args.command == "docs":
+        def do_docs():
+            from velora import llm
+            from velora.docs_update import update_docs
+            if not args.offline:
+                llm.configure_from_env(model=args.model)
+            return update_docs(args.project_path or ".", _emit, offline=args.offline, deep=args.deep_docs,
+                               persona=args.persona, turned_off=args.no_generate, work_dir=args.work_dir)
+        sys.exit(_guarded(do_docs))
+    elif args.command == "sync":
+        def do_sync():
+            from velora import llm
+            from velora.sync import apply_sync
+            llm.configure_from_env()
+            placements = None
+            if args.mapping_file:
+                with open(args.mapping_file, encoding="utf-8") as f:
+                    placements = json.load(f)
+            return apply_sync(args.project_path or ".", _emit, mode=args.mode, persona=args.persona,
+                              placements=placements, verify=_verify_options(args), offline=not llm.is_configured(),
+                              dry_run=args.dry_run, work_dir=args.work_dir)
+        sys.exit(_guarded(do_sync))
     elif args.command == "undo":
         sys.exit(_guarded(lambda: pipeline.undo_run(pipeline.work_dir_for(args.project_path, args.work_dir),
                                                     args.run_id)))

@@ -131,6 +131,37 @@ class RpcTests(unittest.TestCase):
             bad = self.session.request("apply", {"planId": "nope", "workDir": work})
             self.assertEqual(bad["error"]["code"], -32602)
 
+    def test_sync_and_update_docs_on_a_copy_mode_result(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp) / "proj"
+            write_files(project, {"app.py": "import lib\nimport extra\n", "lib.py": "", "extra.py": "", "other.py": ""})
+            work, out_work = str(Path(tmp) / "work"), str(Path(tmp) / "out-work")
+            self.session.request("initialize")
+            plan = self.session.request("plan", {"projectPath": str(project), "workDir": work, "persona": "Developer",
+                                                 "painPoints": "", "useCases": "", "offline": True})["result"]
+            output = Path(self.session.request("apply", {"planId": plan["planId"], "workDir": work,
+                                                         "verify": {"typeChecker": "off"}})["result"]["outputPath"])
+            write_files(output, {"newmod.py": "X = 1\n"})
+            dry = self.session.request("sync", {"projectPath": str(output), "workDir": out_work, "dryRun": True})["result"]
+            self.assertEqual(list(dry["placements"]), ["newmod.py"])
+            self.assertFalse(dry["applied"])
+            synced = self.session.request("sync", {"projectPath": str(output), "workDir": out_work,
+                                                   "verify": {"typeChecker": "off", "lint": False}})["result"]
+            self.assertEqual(synced["mode"], "inplace")
+            self.assertTrue((output / synced["placements"]["newmod.py"]).exists())
+            docs = self.session.request("updateDocs", {"projectPath": str(output), "workDir": out_work,
+                                                       "offline": True})["result"]
+            self.assertIn("README.md", docs["updated"])
+            runs = self.session.request("history", {"workDir": out_work})["result"]["runs"]
+            self.assertEqual([r["mode"] for r in runs], ["sync", "docs"])
+            self.session.request("undo", {"workDir": out_work})
+            self.session.request("undo", {"workDir": out_work})
+            self.assertTrue((output / "newmod.py").exists())
+            bad = self.session.request("sync", {"projectPath": str(output), "workDir": out_work, "mode": "copy"})
+            self.assertEqual(bad["error"]["code"], -32602)
+            bad = self.session.request("updateDocs", {"projectPath": str(output), "turnedOff": "x"})
+            self.assertEqual(bad["error"]["code"], -32602)
+
     def test_errors(self):
         self.assertEqual(self.session.request("nope")["error"]["code"], -32601)
         bad = self.session.request("run", {"projectPath": ".", "persona": "Wizard", "painPoints": "x", "useCases": "y"})

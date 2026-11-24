@@ -1,6 +1,6 @@
 # Velora 2.0 — Product & Architecture Proposal
 
-> **Status:** Implemented (milestones M0–M7 on branch `velora-2.0`); awaiting the manual editor checklist, the real-model evaluation and publishing ([docs/RELEASE.md](RELEASE.md)). Deviations from this proposal are marked **As built** where they occur. · **Proposed:** 22 November 2026 · **Target:** one complete release ("Velora 2.0").
+> **Status:** Implemented (milestones M0–M8 on branch `velora-2.0`; M8 added **Update Docs**, **`velora sync`**, the status bar, the walkthrough and `velora.defaultMode`); awaiting the manual editor checklist, the real-model evaluation and publishing ([docs/RELEASE.md](RELEASE.md)). Deviations from this proposal are marked **As built** where they occur. · **Proposed:** 22 November 2026 · **Target:** one complete release ("Velora 2.0").
 
 Velora turns a messy Python project into a clean, documented, working one. It **restructures, documents and generates files** — it does not write application code. This proposal describes what Velora 2.0 is, how it works internally, which tools it uses, how it keeps AI token usage minimal, and how it runs in VS Code, Cursor and every other VS Code–based editor.
 
@@ -648,12 +648,13 @@ Internal milestones toward **one** release. Each has exit criteria; the release 
 | **M5** | Generate & document | pyproject/uv, CI, pre-commit, ruff, import-linter, `.env.example`, `AGENTS.md`, test skeletons, README/WORKFLOW/MIGRATION, Mermaid | Generated projects pass their own CI config | 1 wk |
 | **M6** | Integrations | MCP server + per-editor registration, CLI, OpenAI-compatible + `vscode.lm` providers, feature detection | MCP flow works in VS Code and Cursor; CLI `run --yes` works in CI | 1.5–2 wk |
 | **M7** | Hardening & launch | Evaluation harness + default model choice, OS/Python/editor matrix, performance, security review, docs site/README, Open VSX namespace, release workflow | All metrics in §16 met; manual checklist passed in Cursor/Windsurf | 1.5 wk |
+| **M8** | Keep it current *(added)* | Update Docs Only (`velora docs`), incremental mode (`velora sync`), status bar item, getting-started walkthrough, default apply mode | A docs update and a sync apply, verify and undo cleanly on a restructured corpus project | 1 wk |
 
 **Total: roughly 11–13 weeks** of focused work.
 
 ```mermaid
 flowchart LR
-    M0 --> M1 --> M2 --> M3 --> M4 --> M5 --> M7
+    M0 --> M1 --> M2 --> M3 --> M4 --> M5 --> M7 --> M8
     M0 --> M6 --> M7
     M1 --> M6
 ```

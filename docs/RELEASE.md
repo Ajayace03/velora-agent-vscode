@@ -54,9 +54,13 @@ Run in **VS Code**, **Cursor** and **Windsurf** (and Antigravity if available), 
 | 8 | Gemini: set the key, run once, tokens reported and within budget | ☐ | ☐ | ☐ |
 | 9 | `openaiCompatible` with a local Ollama model works | ☐ | ☐ | ☐ |
 | 10 | `editor` provider with Copilot (VS Code only; elsewhere a clear message) | ☐ | n/a | n/a |
-| 11 | **Set Up MCP Server for AI Agents**: the agent lists Velora's 6 tools (Cursor: if it shows "0 tools", add the shown `mcp.json` entry by hand and note it) | ☐ | ☐ | ☐ |
+| 11 | **Set Up MCP Server for AI Agents**: the agent lists Velora's 8 tools (Cursor: if it shows "0 tools", add the shown `mcp.json` entry by hand and note it) | ☐ | ☐ | ☐ |
 | 12 | Ask the agent "restructure this project with Velora": analyze → plan → apply → verified, 0 Velora tokens | ☐ | ☐ | ☐ |
 | 13 | Settings from 1.x are migrated; the old command IDs still work | ☐ | ☐ | ☐ |
+| 15 | On the git-mode result, add a root `helper.py` and a root `test_x.py`: **Place New Files (Sync)** lists both, applying makes one commit on `velora/sync-…`, **Undo** returns to the restructure branch | ☐ | ☐ | ☐ |
+| 16 | Add a function, then **Update Docs from the Code**: it appears in `docs/reference/`, a hand-written `docs/notes.md` is untouched, **Undo** restores the old docs | ☐ | ☐ | ☐ |
+| 17 | The status bar shows a spinner while running and the health score after; the walkthrough opens once on a fresh install (*Velora: Get Started* reopens it) | ☐ | ☐ | ☐ |
+| 18 | `velora.defaultMode` = `git` preselects the git-branch option in a clean repository and falls back to copy otherwise | ☐ | ☐ | ☐ |
 | 14 | Light and dark themes are readable; keyboard-only use of the form and review screen works | ☐ | ☐ | ☐ |
 
 Record failures as issues before tagging.

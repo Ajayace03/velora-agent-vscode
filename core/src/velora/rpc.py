@@ -201,6 +201,29 @@ class RpcServer:
         return verify_run(work_dir_for(params.get("projectPath"), params.get("workDir")), params.get("runId"),
                           self._verify_options(params.get("verify")))
 
+    def _update_docs(self, params: dict) -> dict:
+        self._check(params, {"projectPath", "workDir", "offline", "deep", "persona", "turnedOff"})
+        from velora.docs_update import update_docs
+        turned_off = params.get("turnedOff") or []
+        if not isinstance(turned_off, list):
+            raise ValueError("turnedOff must be a list")
+        return update_docs(str(params.get("projectPath") or ""), self._emit, offline=bool(params.get("offline")),
+                           deep=bool(params.get("deep")), persona=params.get("persona") or None,
+                           turned_off=[str(k) for k in turned_off], work_dir=params.get("workDir"))
+
+    def _sync(self, params: dict) -> dict:
+        self._check(params, {"projectPath", "workDir", "mode", "persona", "placements", "verify", "dryRun", "offline"})
+        from velora.sync import apply_sync
+        placements = params.get("placements")
+        if placements is not None and not (isinstance(placements, dict) and
+                                           all(isinstance(v, str) for v in placements.values())):
+            raise ValueError("placements must map new files to paths")
+        return apply_sync(str(params.get("projectPath") or ""), self._emit, mode=params.get("mode") or "auto",
+                          persona=params.get("persona") or None, placements=placements,
+                          verify=self._verify_options(params.get("verify")),
+                          offline=bool(params.get("offline", not llm.is_configured())),
+                          dry_run=bool(params.get("dryRun")), work_dir=params.get("workDir"))
+
     def _undo(self, params: dict) -> dict:
         self._check(params, {"projectPath", "workDir", "runId"})
         return undo_run(work_dir_for(params.get("projectPath"), params.get("workDir")), params.get("runId"))
@@ -245,7 +268,7 @@ class RpcServer:
         params = request.get("params") or {}
         handler = {"initialize": self._initialize, "estimate": self._estimate, "run": self._run,
                    "plan": self._plan, "apply": self._apply, "undo": self._undo, "history": self._history,
-                   "verify": self._verify,
+                   "verify": self._verify, "updateDocs": self._update_docs, "sync": self._sync,
                    "shutdown": self._shutdown}.get(request["method"])
         if handler is None:
             if request_id is not None:

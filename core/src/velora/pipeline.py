@@ -430,7 +430,7 @@ def verify_run(work_dir: Path, run_id: str | None = None, options: VerifyOptions
     """Checks an applied run's result again against the baseline saved when it was
     applied (read-only: no repairs). For `velora verify` and the RPC `verify` method."""
     work_dir = Path(work_dir)
-    runs = [r for r in list_runs(work_dir) if r.get("status") == "applied"
+    runs = [r for r in list_runs(work_dir) if r.get("status") == "applied" and r.get("mode") != "docs"
             and (run_id is None or r["runId"] == run_id)]
     if not runs:
         raise ValueError(f"no applied run to verify{f' with id {run_id}' if run_id else ''}")
@@ -440,9 +440,9 @@ def verify_run(work_dir: Path, run_id: str | None = None, options: VerifyOptions
     if not saved_path.exists():
         raise ValueError(f"run {run['runId']} has no saved baseline (it was applied by an older Velora)")
     saved = json.loads(saved_path.read_text(encoding="utf-8"))
-    record = load_plan(work_dir, run["planId"])
+    record = load_plan(work_dir, run["planId"]) if run.get("planId") else None   # a sync has no plan
     target_root = Path(run["outputPath"])
-    if run["mode"] == "git":
+    if run["mode"] == "git" or run.get("syncMode") == "git":
         current = gitops.current_branch(target_root)
         if current != run["branch"]:
             raise ValueError(f"switch to branch '{run['branch']}' first (the project is on '{current}')")
@@ -455,10 +455,14 @@ def verify_run(work_dir: Path, run_id: str | None = None, options: VerifyOptions
     python = verify_options.python or saved.get("python") or \
         find_project_python(Path(run["projectRoot"]))[0]
     mapping = _applied_mapping(run_dir, record)
-    ignored = [work_dir] + ([Path(record["outputRoot"])] if run["mode"] == "git" else [])
+    if record is None:
+        ignored, internal = [work_dir, target_root / "structured_project"], run.get("internalNames", [])
+    else:
+        ignored = [work_dir] + ([Path(record["outputRoot"])] if run["mode"] == "git" else [])
+        internal = record["info"].get("internal_names", [])
     report, _, _ = verify_result(target_root, [CheckRun.from_dict(c) for c in saved["checks"]], mapping,
-                                 verify_options, run_dir / "verify", ignored,
-                                 record["info"].get("internal_names", []), python, True, allow_repair=False)
+                                 verify_options, run_dir / "verify", ignored, internal, python, True,
+                                 allow_repair=False)
     print_report(report)
     (run_dir / "verification.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
     run["verification"] = _verification_summary(report)
@@ -466,9 +470,9 @@ def verify_run(work_dir: Path, run_id: str | None = None, options: VerifyOptions
     return {"runId": run["runId"], **report}
 
 
-def _applied_mapping(run_dir: Path, record: dict) -> dict:
+def _applied_mapping(run_dir: Path, record: dict | None) -> dict:
     path = run_dir / "mapping.json"
-    if path.exists():
+    if path.exists() or record is None:
         return json.loads(path.read_text(encoding="utf-8"))
     return record["plan"]["file_mapping"]
 
@@ -495,7 +499,13 @@ def undo_run(work_dir: Path, run_id: str | None = None) -> dict:
         raise ValueError(f"no run to undo{f' with id {run_id}' if run_id else ''}")
     run = candidates[-1]
     project_root = Path(run["projectRoot"])
-    if run["mode"] == "copy":
+    if run["mode"] == "docs":
+        from velora.docs_update import undo_docs
+        detail = undo_docs(work_dir, run)
+    elif run["mode"] == "sync" and run.get("syncMode") == "inplace":
+        from velora.sync import undo_sync
+        detail = undo_sync(work_dir, run)
+    elif run["mode"] == "copy":
         output = Path(run["outputPath"])
         if output.exists():
             if not (output / OUTPUT_MARKER).exists():

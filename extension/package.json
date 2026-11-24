@@ -82,6 +82,21 @@
         "command": "velora.setOpenAIKey",
         "title": "Set OpenAI-Compatible API Key",
         "category": "Velora"
+      },
+      {
+        "command": "velora.updateDocs",
+        "title": "Update Docs from the Code",
+        "category": "Velora"
+      },
+      {
+        "command": "velora.sync",
+        "title": "Place New Files (Sync)",
+        "category": "Velora"
+      },
+      {
+        "command": "velora.openWalkthrough",
+        "title": "Get Started",
+        "category": "Velora"
       }
     ],
     "configuration": {
@@ -269,6 +284,24 @@
           ],
           "markdownDescription": "How much Velora writes about the project. `deep` adds an architecture overview, folder guides and module summaries; every name they mention is checked against the code and sentences naming things that don't exist are removed."
         },
+        "velora.defaultMode": {
+          "type": "string",
+          "enum": [
+            "copy",
+            "git"
+          ],
+          "default": "copy",
+          "enumDescriptions": [
+            "Write the restructured project to structured_project/; the original is untouched.",
+            "Restructure in place on a new git branch (one commit; undo deletes the branch). Falls back to copy when the project is not a clean git repository."
+          ],
+          "markdownDescription": "Which apply mode the review panel selects first. You can still change it before applying."
+        },
+        "velora.statusBar": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Show Velora in the status bar: what it is doing, and the last run's result and AI tokens. Click it to open the panel."
+        },
         "ai-project-refactorer.googleApiKey": {
           "type": "string",
           "default": "",
@@ -299,6 +332,73 @@
       {
         "id": "velora",
         "label": "Velora"
+      }
+    ],
+    "walkthroughs": [
+      {
+        "id": "velora.gettingStarted",
+        "title": "Get started with Velora",
+        "description": "Restructure a Python project, check the result, and keep it tidy as it grows.",
+        "steps": [
+          {
+            "id": "provider",
+            "title": "Choose how Velora thinks",
+            "description": "Velora works offline (rules and the import graph, no AI), with Gemini, with any OpenAI-compatible server (Ollama, LM Studio, OpenAI), or with your editor's own models (GitHub Copilot).\n[Choose a provider](command:workbench.action.openSettings?%22velora.provider%22)",
+            "media": {
+              "markdown": "media/walkthrough/provider.md"
+            },
+            "completionEvents": [
+              "onSettingChanged:velora.provider",
+              "onCommand:velora.setApiKey"
+            ]
+          },
+          {
+            "id": "restructure",
+            "title": "Restructure a project",
+            "description": "Pick your role, say what bothers you, and review the plan before anything changes. Apply it as a copy or on a new git branch.\n[Open Velora](command:velora.start)",
+            "media": {
+              "markdown": "media/walkthrough/restructure.md"
+            },
+            "completionEvents": [
+              "onCommand:velora.start"
+            ]
+          },
+          {
+            "id": "review",
+            "title": "Review and verify",
+            "description": "Every run is checked against the original: only new problems count, and broken imports are repaired. Compare rewritten files side by side, or undo the whole run.\n[Review changes](command:velora.reviewChanges)",
+            "media": {
+              "markdown": "media/walkthrough/review.md"
+            },
+            "completionEvents": [
+              "onCommand:velora.reviewChanges",
+              "onCommand:velora.verify"
+            ]
+          },
+          {
+            "id": "keepCurrent",
+            "title": "Keep it current",
+            "description": "As the code changes, update Velora's docs from the code, and let Velora place new files in the layout.\n[Update docs](command:velora.updateDocs)\n[Place new files](command:velora.sync)",
+            "media": {
+              "markdown": "media/walkthrough/keep-current.md"
+            },
+            "completionEvents": [
+              "onCommand:velora.updateDocs",
+              "onCommand:velora.sync"
+            ]
+          },
+          {
+            "id": "agents",
+            "title": "Use Velora from AI agents",
+            "description": "Copilot agent mode, Cursor, Claude Code and other MCP clients can call Velora's tools with their own model: Velora itself uses no tokens.\n[Set up the MCP server](command:velora.setupMcp)",
+            "media": {
+              "markdown": "media/walkthrough/agents.md"
+            },
+            "completionEvents": [
+              "onCommand:velora.setupMcp"
+            ]
+          }
+        ]
       }
     ]
   },

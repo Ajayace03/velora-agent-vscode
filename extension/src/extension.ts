@@ -6,9 +6,11 @@ import { getApiKey, getOpenAIKey, promptForApiKey, promptForOpenAIKey } from './
 import { editorModelsAvailable } from './editorModels';
 import { McpRegistration, setUpMcpServer } from './mcp';
 import {
-    ApplyMode, ApplyResult, Outcome, OUTPUT_DIR_NAME, OUTPUT_MARKER, PlanResult, applyPlan, describeVerification,
-    isOffline, parseAgentInput, parseEditedMapping, planProject, provider, resolveInside, undoRun, verifyRun,
+    ApplyMode, ApplyResult, Outcome, OUTPUT_DIR_NAME, OUTPUT_MARKER, PlanResult, applyPlan, defaultMode,
+    describeDocsUpdate, describeVerification, isOffline, parseAgentInput, parseEditedMapping, planProject, provider,
+    resolveInside, syncProject, undoRun, updateDocs, verifyRun,
 } from './agentRunner';
+import { StatusBar } from './statusBar';
 import { migrateLegacySettings } from './settings';
 import { getWebviewContent } from './webview';
 
@@ -19,6 +21,11 @@ let isRunning = false;
 /** The plan being reviewed, and the last applied run (for diffs and undo). */
 let pending: { projectPath: string; plan: PlanResult; apiKey: string | undefined } | undefined;
 let lastRun: { projectPath: string; result: ApplyResult } | undefined;
+/** The last run of any kind this session (restructure, sync, docs update): what Undo undoes. */
+let lastUndoable: { projectPath: string; runId: string; detail: string } | undefined;
+let statusBar: StatusBar | undefined;
+
+export const WALKTHROUGH_ID = 'velora.gettingStarted';
 
 /** Velora 1.x command IDs, still registered so existing keybindings keep working. */
 const LEGACY_COMMANDS: Record<string, string> = {
@@ -42,6 +49,10 @@ export function activate(context: vscode.ExtensionContext) {
         'velora.verify': () => handleVerify(context),
         'velora.setupMcp': () => setUpMcpServer(context, outputChannel, mcp),
         'velora.setOpenAIKey': () => promptForOpenAIKey(context),
+        'velora.updateDocs': () => handleUpdateDocs(context),
+        'velora.sync': () => handleSync(context),
+        'velora.openWalkthrough': () => vscode.commands.executeCommand(
+            'workbench.action.openWalkthrough', `${context.extension.id}#${WALKTHROUGH_ID}`, false),
     };
     context.subscriptions.push(outputChannel);
     for (const [id, handler] of Object.entries(commands)) {
@@ -49,6 +60,15 @@ export function activate(context: vscode.ExtensionContext) {
     }
     for (const [legacyId, id] of Object.entries(LEGACY_COMMANDS)) {
         context.subscriptions.push(vscode.commands.registerCommand(legacyId, () => vscode.commands.executeCommand(id)));
+    }
+
+    statusBar = new StatusBar();
+    context.subscriptions.push(statusBar);
+
+    // First install: show the getting-started walkthrough once (never during tests).
+    if (!context.globalState.get<boolean>('velora.walkthroughShown') && context.extensionMode !== vscode.ExtensionMode.Test) {
+        void context.globalState.update('velora.walkthroughShown', true);
+        void vscode.commands.executeCommand('velora.openWalkthrough');
     }
 
     // Move `ai-project-refactorer.*` settings to `velora.*` (runs in the background).
@@ -143,12 +163,14 @@ async function withBusy<T>(title: string, cancellable: boolean,
 ): Promise<Outcome<T>> {
     isRunning = true;
     postToPanel({ command: 'set-running', running: true, step: title });
+    statusBar?.busy(title);
     try {
         return await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title, cancellable }, task);
     } catch (error) {
         return { status: 'error', message: error instanceof Error ? error.message : String(error) };
     } finally {
         isRunning = false;
+        statusBar?.idle();
     }
 }
 
@@ -180,7 +202,7 @@ async function handlePlan(context: vscode.ExtensionContext, data: unknown) {
         (progress, token) => planProject(context, outputChannel, projectPath, input, apiKey, progress, token));
     if (outcome.status === 'success') {
         pending = { projectPath, plan: outcome.result, apiKey };
-        postToPanel({ command: 'plan-ready', plan: outcome.result });
+        postToPanel({ command: 'plan-ready', plan: outcome.result, defaultMode: defaultMode() });
     } else {
         postToPanel({ command: 'run-finished', outcome });
         notifyFailure(outcome);
@@ -214,6 +236,11 @@ async function handleApply(context: vscode.ExtensionContext, data: unknown, mode
     if (outcome.status === 'success') {
         pending = undefined;
         lastRun = { projectPath, result: outcome.result };
+        const r = outcome.result;
+        rememberUndo(projectPath, r.runId, r.mode === 'git'
+            ? `Switches back to "${r.originalBranch}" and deletes branch "${r.branch}".`
+            : `Deletes the "${OUTPUT_DIR_NAME}" folder Velora created. Your original files are not touched.`);
+        statusBar?.showRun(r);
     }
     postToPanel({ command: 'run-finished', outcome });
     if (outcome.status === 'success') {
@@ -284,21 +311,24 @@ async function handleUndo(context: vscode.ExtensionContext) {
     if (isRunning) {
         return;
     }
-    const projectPath = lastRun?.projectPath ?? (await pickProjectFolder());
+    const target = lastUndoable;
+    const projectPath = target?.projectPath ?? (await pickProjectFolder());
     if (!projectPath) {
         return;
     }
-    const detail = lastRun?.result.mode === 'git'
-        ? `Switches back to "${lastRun.result.originalBranch}" and deletes branch "${lastRun.result.branch}".`
-        : `Deletes the "${OUTPUT_DIR_NAME}" folder Velora created. Your original files are not touched.`;
+    const detail = target?.detail ?? 'Undoes the last Velora run in this project (a restructure, sync or docs update).';
     const choice = await vscode.window.showWarningMessage('Undo the last Velora run?', { modal: true, detail }, 'Undo');
     if (choice !== 'Undo') {
         return;
     }
     const outcome = await withBusy('Velora: undoing', false,
-        (progress, token) => undoRun(context, outputChannel, projectPath, lastRun?.result.runId, progress, token));
+        (progress, token) => undoRun(context, outputChannel, projectPath, target?.runId, progress, token));
     if (outcome.status === 'success') {
-        lastRun = undefined;
+        if (!target || target.runId === lastRun?.result.runId) {
+            lastRun = undefined;
+        }
+        lastUndoable = undefined;
+        statusBar?.showText('$(discard) Velora: undone', outcome.result.detail);
         postToPanel({ command: 'undone', detail: outcome.result.detail });
         vscode.window.showInformationMessage(`Velora: ${outcome.result.detail}`);
     } else {
@@ -370,6 +400,136 @@ async function reviewChanges() {
         const left = vscode.Uri.file(pick.change.original!);
         const right = vscode.Uri.file(path.join(result.outputPath, pick.change.to));
         await vscode.commands.executeCommand('vscode.diff', left, right, `${pick.change.from} ↔ ${pick.change.to} (Velora)`);
+    }
+}
+
+function rememberUndo(projectPath: string, runId: string, detail: string) {
+    lastUndoable = { projectPath, runId, detail };
+}
+
+/**
+ * The folder to update or sync: the workspace folder, or Velora's restructured copy in it
+ * (structured_project/) when there is one.
+ */
+async function pickTargetFolder(purpose: string): Promise<string | undefined> {
+    const base = await pickProjectFolder();
+    if (!base) {
+        return undefined;
+    }
+    const copy = path.join(base, OUTPUT_DIR_NAME);
+    if (!fs.existsSync(path.join(copy, OUTPUT_MARKER))) {
+        return base;
+    }
+    const pick = await vscode.window.showQuickPick([
+        { label: OUTPUT_DIR_NAME, description: "Velora's restructured copy", folder: copy },
+        { label: path.basename(base), description: 'this folder', folder: base },
+    ], { placeHolder: `Which folder should Velora ${purpose}?` });
+    return pick?.folder;
+}
+
+/** Rebuilds Velora's docs from the code as it is now. Nothing moves; undo restores the old docs. */
+async function handleUpdateDocs(context: vscode.ExtensionContext) {
+    if (isRunning) {
+        vscode.window.showWarningMessage('Velora is already running.');
+        return;
+    }
+    if (!vscode.workspace.isTrusted) {
+        vscode.window.showErrorMessage('Velora: trust this workspace first. Updating the docs reads its files.');
+        return;
+    }
+    const projectPath = await pickTargetFolder('update the docs in');
+    if (!projectPath) {
+        return;
+    }
+    const apiKey = await keyForProvider(context);
+    if (apiKey === null) {
+        return;
+    }
+    const outcome = await withBusy('Velora: updating docs', true,
+        (progress, token) => updateDocs(context, outputChannel, projectPath, apiKey, progress, token));
+    if (outcome.status !== 'success') {
+        notifyFailure(outcome);
+        return;
+    }
+    const r = outcome.result;
+    const text = `Velora: ${describeDocsUpdate(r)}`;
+    statusBar?.showText(r.docsCheck.problems.length ? '$(warning) Velora: docs updated' : '$(book) Velora: docs updated',
+        text + (r.kept.length ? ` Kept (written by people): ${r.kept.join(', ')}.` : ''));
+    if (!r.runId) {
+        vscode.window.showInformationMessage(text);
+        return;
+    }
+    rememberUndo(projectPath, r.runId, `Restores the ${r.created.length + r.updated.length} doc file(s) Velora just wrote `
+        + 'to how they were (files you edited since are left alone).');
+    const notify = r.docsCheck.problems.length ? vscode.window.showWarningMessage : vscode.window.showInformationMessage;
+    const choice = await notify(text, 'Open README', 'Undo');
+    if (choice === 'Open README' && fs.existsSync(path.join(projectPath, 'README.md'))) {
+        await vscode.commands.executeCommand('markdown.showPreview', vscode.Uri.file(path.join(projectPath, 'README.md')));
+    } else if (choice === 'Undo') {
+        await handleUndo(context);
+    }
+}
+
+/** Places new files (loose modules, tests, notebooks, data) in an already-restructured project. */
+async function handleSync(context: vscode.ExtensionContext) {
+    if (isRunning) {
+        vscode.window.showWarningMessage('Velora is already running.');
+        return;
+    }
+    if (!vscode.workspace.isTrusted) {
+        vscode.window.showErrorMessage('Velora: trust this workspace first. Sync moves files in it.');
+        return;
+    }
+    const projectPath = await pickTargetFolder('place new files in');
+    if (!projectPath) {
+        return;
+    }
+    const planned = await withBusy('Velora: looking for new files', true,
+        (progress, token) => syncProject(context, outputChannel, projectPath, true, undefined, progress, token));
+    if (planned.status !== 'success') {
+        notifyFailure(planned);
+        return;
+    }
+    const plan = planned.result;
+    const sources = Object.keys(plan.placements);
+    if (!sources.length) {
+        vscode.window.showInformationMessage(`Velora: ${plan.note || 'nothing to place. Every file is already in the layout.'}`);
+        return;
+    }
+    const items = sources.map(source => ({
+        label: `${source} → ${plan.placements[source]}`, detail: plan.reasons[source], picked: true, source,
+    }));
+    const chosen = await vscode.window.showQuickPick(items, {
+        canPickMany: true, title: `Velora: place ${sources.length} new file(s)`,
+        placeHolder: 'Untick files that should stay where they are, then press Enter. Imports are rewritten and checked.',
+    });
+    if (!chosen?.length) {
+        return;
+    }
+    const placements = Object.fromEntries(chosen.map(item => [item.source, plan.placements[item.source]]));
+    const outcome = await withBusy('Velora: placing new files', false,
+        (progress, token) => syncProject(context, outputChannel, projectPath, false, placements, progress, token));
+    if (outcome.status !== 'success') {
+        notifyFailure(outcome);
+        return;
+    }
+    const r = outcome.result;
+    const count = Object.keys(r.placements).length;
+    const where = r.mode === 'git' ? `on branch "${r.branch}"` : 'in place (backed up for undo)';
+    if (r.runId) {
+        rememberUndo(projectPath, r.runId, r.mode === 'git'
+            ? `Switches back to "${r.originalBranch}" and deletes branch "${r.branch}".`
+            : `Moves the ${count} file(s) back and restores the files whose imports were rewritten.`);
+    }
+    const text = `Velora placed ${count} new file(s) ${where}. ${describeVerification(r.verification)}`;
+    const failed = r.verification?.passed === false;
+    statusBar?.showText(failed ? '$(warning) Velora: synced' : '$(check) Velora: synced', text);
+    const notify = failed ? vscode.window.showWarningMessage : vscode.window.showInformationMessage;
+    const choice = await notify(text, 'Update Docs', 'Undo');
+    if (choice === 'Update Docs') {
+        await handleUpdateDocs(context);
+    } else if (choice === 'Undo') {
+        await handleUndo(context);
     }
 }
 

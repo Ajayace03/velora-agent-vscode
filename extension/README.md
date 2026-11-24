@@ -48,6 +48,7 @@ It uses **Google Gemini AI** to intelligently propose a clean project structure 
 - **Safe by Design** — The AI's plan is checked before anything moves: every file is kept, nothing is written outside the output folder, and your original files are never modified.
 - **Automated Documentation** — Generates a professional `README.md` and `PROJECT_WORKFLOW.md` tailored to your project (an existing README is kept as `README.original.md`).
 - **Project File Generation** — Creates `pyproject.toml`, a GitHub Actions CI workflow, a pre-commit config, `.env.example`, `AGENTS.md` (a guide for contributors and AI assistants), `MIGRATION.md` (old path → new path) and a smoke test, plus `__init__.py` and `.gitignore` where needed. All from templates, no AI; your existing files are never overwritten.
+- **Keeps the Project Current** — **Velora: Update Docs from the Code** rebuilds the README, API reference and data docs as the code changes (docs you wrote are kept), and **Velora: Place New Files (Sync)** moves new files into the layout with their imports rewritten. Both can be undone.
 - **Persona-Driven Approach** — Customized for Developers, Data Scientists, Researchers, and Students.
 - **Real-Time Progress Tracking** — Live output in the VS Code Output Channel so you can monitor every step.
 - **Cancellation Support** — Cancel the agent at any time from the progress notification.
@@ -164,6 +165,9 @@ Search for **"Velora"** in Settings (`Ctrl+,`):
 | `velora.verify.runTests` | Also run pytest before and after and report tests that only fail after the restructure. Runs on a scratch copy, but **executes your tests**. | `false` |
 | `velora.generate` | Which files to generate: `pyproject`, `importContract`, `ci`, `preCommit`, `envExample`, `agentsMd`, `testSkeleton`, `migration`. Existing files are never overwritten. | all on |
 | `velora.verify.projectPython` | Python with your project's dependencies, for the two checks above. Empty: your `.venv`/`venv`/`env`, else Velora's own environment | *(empty)* |
+| `velora.docs.depth` | `standard`, or `deep` for one more AI call that writes `docs/ARCHITECTURE.md`, folder guides and module summaries, fact-checked against the code | `standard` |
+| `velora.defaultMode` | The apply mode the review panel selects first: `copy` or `git` (falls back to copy when the project is not a clean git repository) | `copy` |
+| `velora.statusBar` | Show Velora in the status bar: what it is doing, and the last run's result and AI tokens | `true` |
 
 Settings from Velora 1.x (`ai-project-refactorer.*`) are moved to the new names automatically.
 
@@ -176,7 +180,7 @@ Velora also works as an MCP server, so the agent in your editor (Cursor, VS Code
 1. Run **Velora: Set Up MCP Server for AI Agents** once. Velora installs its environment and registers the server as `velora` (VS Code and Cursor register automatically; other editors show the `mcp.json` entry to paste).
 2. Ask your agent, for example: *"Restructure this project with Velora using the Data Scientist layout, then show me what moved."*
 
-The agent calls `velora_analyze` (local analysis and plan), optionally answers its planning prompt with `velora_plan`, then `velora_apply`, which verifies the result and generates the project files. `velora_undo` reverts a run. From a terminal: `velora mcp`.
+The agent calls `velora_analyze` (local analysis and plan), optionally answers its planning prompt with `velora_plan`, then `velora_apply`, which verifies the result and generates the project files. Later, `velora_sync` places new files and `velora_update_docs` refreshes the docs. `velora_undo` reverts a run. From a terminal: `velora mcp`.
 
 ## Usage Guide
 
@@ -206,6 +210,15 @@ The agent calls `velora_analyze` (local analysis and plan), optionally answers i
 5. **Monitor progress** — Check the **"Velora AI Agent"** Output Channel (bottom panel → dropdown → select "Velora AI Agent") for detailed real-time logs.
 
 6. **Check the result** — Your restructured project will be in the `structured_project/` folder inside your workspace. Velora **verifies** it against your original project (see below), reports the project's **health score before and after** (0–100, with the reason for every point lost) and lists what it rewrote. **Review changes** opens side-by-side diffs of every rewritten file, and **Undo** removes the output folder or deletes the git branch (also available as `Velora: Undo Last Run`).
+
+### Keeping the Project Current
+
+After the restructure, keep working as usual. When the code has changed:
+
+- **Velora: Update Docs from the Code** rebuilds the README, `PROJECT_WORKFLOW.md`, the API reference and the data, notebook and model docs from the code as it is now. Nothing moves. Only files Velora wrote are refreshed; a doc you wrote is kept. The docs check runs afterwards, and **Undo** puts the previous docs back (files you edited since are left alone).
+- **Velora: Place New Files (Sync)** lists new files that are out of place (a module at the root, a test next to the code, a notebook, a data file) and where each would go. Untick any that should stay, press Enter, and Velora moves them, rewrites the imports and verifies the result. Files already in the layout never move. In a clean git repository this is one commit on `velora/sync-<time>`; otherwise the files are backed up so **Undo** can put them back.
+
+When the workspace contains Velora's `structured_project/` copy, both commands ask which folder to use.
 
 Files matched by your `.gitignore` (often large data folders) are not copied; the output panel says how many were skipped. If your code opens data files by path (for example `pd.read_csv("sales.csv")`) and those files moved, Velora lists each one so you can update the path.
 
@@ -349,7 +362,7 @@ The AI adapts its restructuring approach based on your selected persona:
 | v1.3.0 | JavaScript / TypeScript project support |
 | v1.4.0 | Custom template system for project structures |
 | v1.5.0 | Team configuration sharing |
-| v2.0.0 | Incremental updates for already-structured projects |
+| v2.1.0 | Custom team templates (`.velora.yml`), run history in the panel, analyze-only mode |
 
 ---
 

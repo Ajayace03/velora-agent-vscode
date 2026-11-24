@@ -488,6 +488,9 @@ export function getWebviewContent(webview: vscode.Webview): string {
         } else if (message.command === 'plan-ready') {
             setRunning(false);
             renderPlan(message.plan);
+            const gitRadio = $('mode-git');
+            const preferGit = message.defaultMode === 'git' && !gitRadio.disabled;
+            document.querySelector('input[name=mode][value=' + (preferGit ? 'git' : 'copy') + ']').checked = true;
         } else if (message.command === 'run-finished') {
             setRunning(false);
             const outcome = message.outcome;
