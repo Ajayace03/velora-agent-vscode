@@ -9,6 +9,7 @@
     velora mcp       MCP server over stdio, for AI agents (zero Velora tokens)
     velora estimate  expected AI tokens (no AI calls)
     velora eval      evaluate models on the corpus
+    velora facts     what Velora finds in a project (endpoints, CLI, config, API)
 """
 from __future__ import annotations
 
@@ -172,6 +173,9 @@ def main(argv: list[str] | None = None) -> None:
     ev.add_argument("--project", action="append", default=[], help="Only these corpus projects (repeatable).")
     ev.add_argument("--no-tests", action="store_true", help="Do not run the projects' tests.")
     ev.add_argument("--out", help="Folder for report.json and report.md (default: print the Markdown).")
+    facts = commands.add_parser("facts", help="Print what Velora finds in a project (endpoints, CLI, config, API...).")
+    facts.add_argument("--project-path", required=True)
+    facts.add_argument("--persona", choices=PERSONAS, default=None)
     commands.add_parser("rpc", help="Serve JSON-RPC over stdio (used by the editor extension).")
     commands.add_parser("mcp", help="Serve MCP over stdio, for AI agents (Cursor, Copilot, Claude Code, ...).")
     commands.add_parser("version", help="Print the version.")
@@ -179,6 +183,15 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     if args.command == "version":
         print(__version__)
+        return
+    if args.command == "facts":
+        from velora.facts import build_fact_sheet
+        try:
+            sheet = build_fact_sheet(args.project_path, persona=args.persona)
+        except ValueError as e:
+            print(f"❌ {e}", file=sys.stderr)
+            sys.exit(1)
+        print(json.dumps(sheet.as_dict(), indent=1))
         return
     if args.command == "eval":
         from velora.evaluation import markdown_report, run_eval
