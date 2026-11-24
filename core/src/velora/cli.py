@@ -93,7 +93,7 @@ def _add_verify_args(parser: argparse.ArgumentParser) -> None:
 
 
 GENERATED_KINDS = ("pyproject", "importContract", "ci", "preCommit", "envExample", "agentsMd", "testSkeleton",
-                   "migration")
+                   "migration", "reference", "packageDocstrings")
 
 
 def _add_generate_args(parser: argparse.ArgumentParser) -> None:

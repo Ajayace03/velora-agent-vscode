@@ -127,7 +127,5 @@ def find_api(trees: Trees) -> list[ModuleApi]:
         leaf = path.rsplit("/", 1)[-1]
         if leaf.startswith("_") and leaf != "__init__.py":
             continue                              # private modules
-        api = module_api(path, tree, is_test=kinds.get(path) == "test")
-        if api.symbols or api.doc:
-            result.append(api)
+        result.append(module_api(path, tree, is_test=kinds.get(path) == "test"))   # every module, even empty
     return result

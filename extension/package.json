@@ -222,6 +222,14 @@
             "migration": {
               "type": "boolean",
               "description": "MIGRATION.md: old path -> new path, new import names and new run commands"
+            },
+            "reference": {
+              "type": "boolean",
+              "description": "docs/reference/: every module, class and function with signatures and source links, plus endpoints, commands and configuration when the project has them"
+            },
+            "packageDocstrings": {
+              "type": "boolean",
+              "description": "A docstring in each new __init__.py describing the package: its modules, subpackages and who uses it"
             }
           },
           "additionalProperties": false,
@@ -233,7 +241,9 @@
             "envExample": true,
             "agentsMd": true,
             "testSkeleton": true,
-            "migration": true
+            "migration": true,
+            "reference": true,
+            "packageDocstrings": true
           }
         },
         "ai-project-refactorer.googleApiKey": {

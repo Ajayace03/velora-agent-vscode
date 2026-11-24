@@ -279,7 +279,9 @@ class DocumentationAgent:
         self.given_prose = prose      # written by the calling agent (MCP host mode): no AI call
         self.prose: DocsProse | None = None
 
-    LINKS = (("MIGRATION.md", "where every moved file went, and the new import names"),
+    LINKS = (("docs/reference/index.md", "API reference: every module, class and function, plus endpoints, "
+                                         "commands and configuration when the project has them"),
+             ("MIGRATION.md", "where every moved file went, and the new import names"),
              ("AGENTS.md", "layout, commands and conventions for contributors and AI assistants"),
              (".env.example", "the environment variables the code reads"),
              (".github/workflows/ci.yml", "continuous integration: lint, import contracts, tests"))

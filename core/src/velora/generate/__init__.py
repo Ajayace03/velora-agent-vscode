@@ -15,7 +15,9 @@ from pathlib import Path
 from velora.analysis import analyze_project
 from velora.generate import templates
 from velora.generate.deps import Dependencies, detect_dependencies, read_requirements
+from velora.facts import build_fact_sheet
 from velora.generate.facts import ProjectFacts, build_facts, python_version
+from velora.generate.reference import REFERENCE_DIR, render_reference, write_package_docstrings
 
 __all__ = ["GenerateOptions", "GenerationContext", "generate_project_files", "detect_dependencies",
            "ci_checks_for", "fill_description"]
@@ -31,10 +33,12 @@ class GenerateOptions:
     agents_md: bool = True
     test_skeleton: bool = True
     migration: bool = True
+    reference: bool = True           # docs/reference/: API, endpoints, CLI, configuration
+    package_docstrings: bool = True  # describe each package in the __init__.py Velora created
 
     _KEYS = {"pyproject": "pyproject", "importContract": "import_contract", "ci": "ci", "preCommit": "pre_commit",
              "envExample": "env_example", "agentsMd": "agents_md", "testSkeleton": "test_skeleton",
-             "migration": "migration"}
+             "migration": "migration", "reference": "reference", "packageDocstrings": "package_docstrings"}
 
     @classmethod
     def from_dict(cls, data: dict | None) -> "GenerateOptions":
@@ -206,6 +210,26 @@ def generate_project_files(root: Path, context: GenerationContext,
             facts, context.file_mapping, context.module_mapping, context.data_paths, context.persona,
             context.mode, context.branch, context.original_branch), results)
 
+    # Reference docs and package docstrings, from the fact sheet (no AI)
+    if options.reference or options.package_docstrings:
+        sheet = build_fact_sheet(root, analysis, context.persona)
+        if not options.package_docstrings:
+            _record(results, "__init__.py docstrings", "skipped", "turned off")
+        else:
+            updated = write_package_docstrings(root, sheet, analysis.graph)
+            if updated:
+                _record(results, "__init__.py docstrings", "created", f"{len(updated)} package(s)")
+                sheet = build_fact_sheet(root, analyze_project(root), context.persona)   # the new docstrings
+            else:
+                _record(results, "__init__.py docstrings", "skipped", "no new packages to describe")
+        if not options.reference:
+            _record(results, f"{REFERENCE_DIR}/", "skipped", "turned off")
+        else:
+            _write_reference(root, sheet, results)
+    else:
+        _record(results, "__init__.py docstrings", "skipped", "turned off")
+        _record(results, f"{REFERENCE_DIR}/", "skipped", "turned off")
+
     # AGENTS.md
     if not options.agents_md:
         _record(results, "AGENTS.md", "skipped", "turned off")
@@ -214,6 +238,25 @@ def generate_project_files(root: Path, context: GenerationContext,
     else:
         _write(root, "AGENTS.md", templates.agents_md(facts, requirements, installable, checks), results)
     return results, facts
+
+
+def _write_reference(root: Path, sheet, results: list[dict]) -> None:
+    folder = root / REFERENCE_DIR
+    existing = sorted(folder.glob("*.md")) if folder.is_dir() else []
+    if any(templates.GENERATED_MARK not in p.read_text(encoding="utf-8", errors="replace") for p in existing):
+        _record(results, f"{REFERENCE_DIR}/", "kept", "already there (not written by Velora)")
+        return
+    files = render_reference(sheet)
+    if not files:
+        _record(results, f"{REFERENCE_DIR}/", "skipped", "no public code to document")
+        return
+    for old in existing:            # Velora's own earlier pages: refresh them
+        old.unlink()
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, text in files.items():
+        (folder / name).write_text(text, encoding="utf-8", newline="\n")
+    pages = ", ".join(sorted(n[:-3] for n in files))
+    _record(results, f"{REFERENCE_DIR}/", "created", pages)
 
 
 def fill_description(root: Path, description: str | None) -> None:

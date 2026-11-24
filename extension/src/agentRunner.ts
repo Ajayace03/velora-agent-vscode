@@ -121,7 +121,7 @@ export interface GeneratedFile {
 
 /** Which files to generate (`velora.generate`); every kind defaults to on. */
 export const GENERATED_KINDS = ['pyproject', 'importContract', 'ci', 'preCommit', 'envExample', 'agentsMd',
-    'testSkeleton', 'migration'] as const;
+    'testSkeleton', 'migration', 'reference', 'packageDocstrings'] as const;
 export type GenerateOptions = Record<typeof GENERATED_KINDS[number], boolean>;
 
 export interface VerifyOptions {
