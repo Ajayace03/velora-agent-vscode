@@ -26,7 +26,7 @@ from pathlib import Path
 from velora import llm
 
 TARGETS = {"noNewUnresolvedImports": 0.95, "testsStillPass": 0.90, "medianTokens": 3000, "p95Tokens": 6000,
-           "largeProjectSeconds": 120}
+           "largeProjectSeconds": 120, "docsCoverage": 0.95, "docsChecks": 1.0}
 LARGE_NAME = "synthetic_large"
 
 
@@ -49,6 +49,8 @@ class RunResult:
     ci_lint_passes: bool | None = None
     health_before: int | None = None
     health_after: int | None = None
+    docs_coverage: float | None = None      # share of endpoints, commands, settings, run commands, names in the docs
+    docs_ok: bool | None = None             # the docs check found nothing
 
 
 @dataclass
@@ -63,6 +65,8 @@ class ModelSummary:
     median_tokens: float
     p95_tokens: float
     large_project_seconds: float | None
+    docs_coverage: float | None = None
+    docs_checks: float | None = None
     targets_met: dict = field(default_factory=dict)
 
 
@@ -196,6 +200,13 @@ def run_project(source: Path, name: str, persona: str, model: str, offline: bool
     result.ci_lint_passes = _ci_lint(Path(applied["outputPath"]))
     health = applied.get("health") or {}
     result.health_before, result.health_after = health.get("before"), health.get("after")
+    if "docs" in checks and checks["docs"]["status"] != "skipped":
+        result.docs_ok = checks["docs"]["new"] == 0
+    from velora.analysis import analyze_project
+    from velora.verify.docs import docs_coverage
+    out = Path(applied["outputPath"])
+    found, total = docs_coverage(out, analyze_project(out, [base / f"{name}-work"]))
+    result.docs_coverage = round(found / total, 3) if total else None
     return result
 
 
@@ -216,13 +227,18 @@ def summarize(model: str, results: list[RunResult]) -> ModelSummary:
         ci_lint_passes=_rate([bool(r.ci_lint_passes) for r in finished if r.ci_lint_passes is not None]),
         ai_plan_without_fallback=_rate([r.ai_plan_without_fallback for r in finished
                                         if r.ai_plan_without_fallback is not None]),
-        median_tokens=statistics.median(tokens), p95_tokens=p95, large_project_seconds=large)
+        median_tokens=statistics.median(tokens), p95_tokens=p95, large_project_seconds=large,
+        docs_coverage=round(statistics.mean([r.docs_coverage for r in finished if r.docs_coverage is not None]), 3)
+        if any(r.docs_coverage is not None for r in finished) else None,
+        docs_checks=_rate([bool(r.docs_ok) for r in finished if r.docs_ok is not None]))
     summary.targets_met = {
         "noNewUnresolvedImports": summary.no_new_unresolved_imports >= TARGETS["noNewUnresolvedImports"],
         "testsStillPass": summary.tests_still_pass is None or summary.tests_still_pass >= TARGETS["testsStillPass"],
         "medianTokens": summary.median_tokens <= TARGETS["medianTokens"],
         "p95Tokens": summary.p95_tokens <= TARGETS["p95Tokens"],
         "largeProjectSeconds": large is None or large <= TARGETS["largeProjectSeconds"],
+        "docsCoverage": summary.docs_coverage is None or summary.docs_coverage >= TARGETS["docsCoverage"],
+        "docsChecks": summary.docs_checks is None or summary.docs_checks >= TARGETS["docsChecks"],
     }
     return summary
 
@@ -279,19 +295,22 @@ def markdown_report(report: dict) -> str:
         return "–" if value is None else f"{value * 100:.0f}%"
 
     lines = ["# Velora evaluation", "",
-             "| Model | Runs | 0 new unresolved imports | Tests still pass | CI lint | AI plan used | Median / p95 tokens | 700 files | Targets |",
-             "|---|---|---|---|---|---|---|---|---|"]
+             "| Model | Runs | 0 new unresolved imports | Tests still pass | CI lint | AI plan used | Docs coverage | Docs checks | Median / p95 tokens | 700 files | Targets |",
+             "|---|---|---|---|---|---|---|---|---|---|---|"]
     for s in report["models"]:
         met = "all met" if all(s["targets_met"].values()) else "missed: " + ", ".join(
             k for k, v in s["targets_met"].items() if not v)
         large = "–" if s["large_project_seconds"] is None else f"{s['large_project_seconds']:.0f} s"
         lines.append(f"| {s['model']} | {s['finished']}/{s['runs']} | {pct(s['no_new_unresolved_imports'])} | "
                      f"{pct(s['tests_still_pass'])} | {pct(s['ci_lint_passes'])} | {pct(s['ai_plan_without_fallback'])} | "
+                     f"{pct(s['docs_coverage'])} | {pct(s['docs_checks'])} | "
                      f"{s['median_tokens']:.0f} / {s['p95_tokens']:.0f} | {large} | {met} |")
     t = report["targets"]
     lines += ["", f"Targets: ≥{t['noNewUnresolvedImports']:.0%} runs with no new unresolved imports, "
                   f"≥{t['testsStillPass']:.0%} of projects with tests still passing, ≤{t['medianTokens']} median and "
-                  f"≤{t['p95Tokens']} p95 tokens, ≤{t['largeProjectSeconds']} s for 700 files.",
+                  f"≤{t['p95Tokens']} p95 tokens, ≤{t['largeProjectSeconds']} s for 700 files, "
+                  f"≥{t['docsCoverage']:.0%} of the code's endpoints, commands, settings and public names in the docs, "
+                  f"docs checks clean in every run.",
               "", f"**Recommended default model:** {report['recommended'] or 'none (no AI model met every target)'}", "",
               "## Runs", "", "| Model | Project | Result | Seconds | Tokens | New unresolved imports | Tests still pass | Health |",
               "|---|---|---|---|---|---|---|---|"]

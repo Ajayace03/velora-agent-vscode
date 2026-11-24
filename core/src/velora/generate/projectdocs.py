@@ -8,6 +8,7 @@ from pathlib import Path
 
 from velora.facts import FactSheet
 from velora.generate.readme import github_repo, install_commands, license_name, requires_python
+from velora.generate.templates import GENERATED_MARK
 
 CHANGELOG_NAMES = ("CHANGELOG.md", "CHANGELOG.rst", "CHANGELOG", "CHANGES.md", "CHANGES.rst", "HISTORY.md",
                    "HISTORY.rst", "NEWS.md")
@@ -20,7 +21,7 @@ def existing(root: Path, names) -> str | None:
 def changelog(file_mapping: dict, persona: str, generated: list[str]) -> str:
     moved = sum(1 for a, b in file_mapping.items() if a != b)
     added = [g for g in generated if g != "CHANGELOG.md" and " " not in g]   # files and folders only
-    lines = ["# Changelog", "",
+    lines = [GENERATED_MARK, "# Changelog", "",
              "All notable changes to this project are documented here, following "
              "[Keep a Changelog](https://keepachangelog.com/en/1.1.0/).", "",
              "## [Unreleased]", "", "### Changed", "",
@@ -43,7 +44,7 @@ def contributing(root: Path, sheet: FactSheet, name: str) -> str:
     checks.append(("All lint suggestions", "ruff check ."))
     if "importlinter" in pyproject:
         checks.append(("Layering contract", "lint-imports"))
-    out = [f"# Contributing to {name}", "", "Thanks for helping. This page has everything needed to work on the code.",
+    out = [GENERATED_MARK, f"# Contributing to {name}", "", "Thanks for helping. This page has everything needed to work on the code.",
            "", "## Set up", "", "```bash", "git clone <this repository>", f"cd {name}",
            "python -m venv .venv",
            "# Windows: .venv\\Scripts\\activate    macOS/Linux: source .venv/bin/activate"]

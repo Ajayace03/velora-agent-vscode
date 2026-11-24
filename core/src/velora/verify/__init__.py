@@ -18,6 +18,7 @@ from pathlib import Path
 from velora.analysis import ProjectAnalysis, analyze_project
 from velora.verify.model import ERROR, WARNING, CheckRun, Finding, compare
 from velora.verify.runtime import copy_tree, find_project_python, run_import_smoke, run_pytest
+from velora.verify.docs import check_docs
 from velora.verify.static import static_checks
 from velora.verify.tools import run_pyright, run_ruff
 
@@ -28,8 +29,9 @@ CHECK_LABELS = {
     "syntax": "Syntax", "imports": "Project imports", "names": "Imported names",
     "ruff": "Undefined names (ruff)", "pyright": "Type checker imports (pyright)",
     "smoke": "Import every module", "pytest": "Tests (pytest)",
+    "docs": "Docs (commands, links, reference)",
 }
-STATIC = ("syntax", "imports", "names")
+STATIC = ("syntax", "imports", "names", "docs")
 TOOLS = ("ruff", "pyright")
 RUNTIME = ("smoke", "pytest")
 MAX_LISTED = 100
@@ -75,6 +77,7 @@ def run_checks(root: Path, options: VerifyOptions, scratch: Path, ignored: Itera
     runs: list[CheckRun] = []
     if "static" in stages:
         runs += static_checks(analysis, expected_imports)
+        runs.append(check_docs(root, analysis))
     if "tools" in stages:
         runs.append(run_ruff(root, files) if options.lint else CheckRun("ruff", skipped="turned off"))
         runs.append(run_pyright(root, scratch / "pyright", ignored, python)

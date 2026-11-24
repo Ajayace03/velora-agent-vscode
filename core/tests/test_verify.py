@@ -258,7 +258,7 @@ class RuntimeTests(TempCase):
         options = VerifyOptions(import_smoke=True, type_checker="off", lint=False)
         runs, _ = run_checks(self.base / "proj", options, self.base / "scratch", python=sys.executable)
         self.assertEqual(snapshot(self.base / "proj"), before)
-        self.assertEqual({r.name for r in runs if not r.skipped}, {"syntax", "imports", "names", "smoke"})
+        self.assertEqual({r.name for r in runs if not r.skipped}, {"syntax", "imports", "names", "docs", "smoke"})
 
 
 class PipelineVerifyTests(TempCase):

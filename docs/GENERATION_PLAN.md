@@ -1,6 +1,6 @@
 # Velora 2.0 — Generation Plan: Docs That Fit the Project
 
-> **Status:** Proposal · 23 November 2026 · Scope: what Velora generates after a restructure (README, reference docs, folder docs, `__init__.py` docstrings, data/notebook/model docs) and how the AI helps without writing code or burning tokens.
+> **Status:** Implemented (G1–G6 on branch `velora-2.0`). Offline on the 15-project corpus: docs coverage 100%, docs checks clean in every run. · Proposed 23 November 2026 · Scope: what Velora generates after a restructure (README, reference docs, folder docs, `__init__.py` docstrings, data/notebook/model docs) and how the AI helps without writing code or burning tokens.
 
 ## 1. The problem, from the user's side
 
