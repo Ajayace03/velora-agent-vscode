@@ -286,7 +286,16 @@ class DocumentationAgent:
 
     LINKS = (("docs/reference/index.md", "API reference: every module, class and function, plus endpoints, "
                                          "commands and configuration when the project has them"),
+             ("data/README.md", "the data files: columns, types, sizes and the code that uses them"),
+             ("docs/DATA.md", "the data files: columns, types, sizes and the code that uses them"),
+             ("notebooks/README.md", "an index of the notebooks and what they use"),
+             ("docs/NOTEBOOKS.md", "an index of the notebooks and what they use"),
+             ("models/README.md", "the model files and a model card to complete"),
+             ("docs/MODELS.md", "the model files and a model card to complete"),
              ("MIGRATION.md", "where every moved file went, and the new import names"),
+             ("CONTRIBUTING.md", "how to set up, check and propose changes"),
+             ("CHANGELOG.md", "what changed, starting with the restructure"),
+             ("CITATION.cff", "how to cite this work"),
              ("AGENTS.md", "layout, commands and conventions for contributors and AI assistants"),
              (".env.example", "the environment variables the code reads"),
              (".github/workflows/ci.yml", "continuous integration: lint, import contracts, tests"))
@@ -530,6 +539,9 @@ def execute_phase3(work_dir: Path, output_root: Path, run_entry_points: bool = F
     context = generation or GenerationContext(project_name=project_name)
     if not context.project_name:
         context.project_name = project_name
+    git_info = phase1_metadata.get("git_info")
+    if not context.remote and isinstance(git_info, dict):
+        context.remote = git_info.get("remote")
     generated, _ = generate_project_files(output_root, context, generate)
     if generated_out is not None:
         generated_out.extend(generated)

@@ -230,6 +230,14 @@
             "packageDocstrings": {
               "type": "boolean",
               "description": "A docstring in each new __init__.py describing the package: its modules, subpackages and who uses it"
+            },
+            "dataDocs": {
+              "type": "boolean",
+              "description": "A data dictionary (columns, types, empty values, which code uses each file; never the values), a notebook index and a model card skeleton"
+            },
+            "projectDocs": {
+              "type": "boolean",
+              "description": "CHANGELOG.md with the restructure as its first entry, CONTRIBUTING.md with the real setup and check commands, and CITATION.cff for research projects"
             }
           },
           "additionalProperties": false,
@@ -243,7 +251,9 @@
             "testSkeleton": true,
             "migration": true,
             "reference": true,
-            "packageDocstrings": true
+            "packageDocstrings": true,
+            "dataDocs": true,
+            "projectDocs": true
           }
         },
         "ai-project-refactorer.googleApiKey": {

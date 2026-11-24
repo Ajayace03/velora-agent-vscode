@@ -110,7 +110,8 @@ class GenerateTests(TempCase):
             "pyproject.toml": "created", "tests/test_smoke.py": "created", ".github/workflows/ci.yml": "created",
             ".pre-commit-config.yaml": "created", ".env.example": "created", "MIGRATION.md": "created",
             "AGENTS.md": "created", "docs/reference/": "created",
-            "__init__.py docstrings": "skipped"})   # the fixture's __init__.py files are the user's (empty)
+            "__init__.py docstrings": "skipped",   # the fixture's __init__.py files are the user's (empty)
+            "data docs": "skipped", "CHANGELOG.md": "created", "CONTRIBUTING.md": "created"})
         pyproject = tomllib.loads((self.root / "pyproject.toml").read_text(encoding="utf-8"))
         self.assertEqual(pyproject["project"]["name"], "shop")
         self.assertEqual(pyproject["project"]["dependencies"], ["SQLAlchemy"])
@@ -150,7 +151,8 @@ class GenerateTests(TempCase):
         self.assertEqual(statuses(results), {
             "pyproject.toml": "skipped", "tests/test_smoke.py": "skipped", ".github/workflows/build.yml": "kept",
             ".pre-commit-config.yaml": "kept", ".env.sample": "kept", "MIGRATION.md": "kept", "AGENTS.md": "kept",
-            "docs/reference/": "created", "__init__.py docstrings": "skipped"})
+            "docs/reference/": "created", "__init__.py docstrings": "skipped",
+            "data docs": "skipped", "CHANGELOG.md": "created", "CONTRIBUTING.md": "created"})
         for rel, text in existing.items():
             self.assertEqual((self.root / rel).read_text(encoding="utf-8"), text)
         self.assertFalse((self.root / "pyproject.toml").exists())
@@ -164,7 +166,8 @@ class GenerateTests(TempCase):
     def test_options_turn_files_off(self):
         options = GenerateOptions.from_dict({"pyproject": False, "ci": False, "preCommit": False, "envExample": False,
                                              "agentsMd": False, "testSkeleton": False, "migration": False,
-                                             "reference": False, "packageDocstrings": False})
+                                             "reference": False, "packageDocstrings": False,
+                                             "dataDocs": False, "projectDocs": False})
         results, _ = self.generate(LAYERED, options, file_mapping={"a.py": "src/shop/a.py"})
         self.assertEqual(set(statuses(results).values()), {"skipped"})
         self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["README.md", "src"])

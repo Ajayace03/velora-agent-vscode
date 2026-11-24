@@ -18,6 +18,9 @@ from velora.generate.deps import Dependencies, detect_dependencies, read_require
 from velora.facts import build_fact_sheet
 from velora.generate.facts import ProjectFacts, build_facts, python_version
 from velora.generate.reference import REFERENCE_DIR, render_reference, write_package_docstrings
+from velora.generate.datadocs import render_data_docs
+from velora.generate import projectdocs
+from velora.generate.readme import license_name
 
 __all__ = ["GenerateOptions", "GenerationContext", "generate_project_files", "detect_dependencies",
            "ci_checks_for", "fill_description"]
@@ -35,10 +38,13 @@ class GenerateOptions:
     migration: bool = True
     reference: bool = True           # docs/reference/: API, endpoints, CLI, configuration
     package_docstrings: bool = True  # describe each package in the __init__.py Velora created
+    data_docs: bool = True           # data dictionary, notebook index, model card
+    project_docs: bool = True        # CHANGELOG.md, CONTRIBUTING.md, CITATION.cff (research)
 
     _KEYS = {"pyproject": "pyproject", "importContract": "import_contract", "ci": "ci", "preCommit": "pre_commit",
              "envExample": "env_example", "agentsMd": "agents_md", "testSkeleton": "test_skeleton",
-             "migration": "migration", "reference": "reference", "packageDocstrings": "package_docstrings"}
+             "migration": "migration", "reference": "reference", "packageDocstrings": "package_docstrings",
+             "dataDocs": "data_docs", "projectDocs": "project_docs"}
 
     @classmethod
     def from_dict(cls, data: dict | None) -> "GenerateOptions":
@@ -71,6 +77,7 @@ class GenerationContext:
     mode: str | None = None
     branch: str | None = None
     original_branch: str | None = None
+    remote: str | None = None                # git remote of the original project (badges, CITATION.cff)
 
 
 def distribution_name(name: str) -> str:
@@ -211,8 +218,8 @@ def generate_project_files(root: Path, context: GenerationContext,
             context.mode, context.branch, context.original_branch), results)
 
     # Reference docs and package docstrings, from the fact sheet (no AI)
+    sheet = build_fact_sheet(root, analysis, context.persona)
     if options.reference or options.package_docstrings:
-        sheet = build_fact_sheet(root, analysis, context.persona)
         if not options.package_docstrings:
             _record(results, "__init__.py docstrings", "skipped", "turned off")
         else:
@@ -230,6 +237,16 @@ def generate_project_files(root: Path, context: GenerationContext,
         _record(results, "__init__.py docstrings", "skipped", "turned off")
         _record(results, f"{REFERENCE_DIR}/", "skipped", "turned off")
 
+    # Data dictionary, notebook index, model card
+    if not options.data_docs:
+        _record(results, "data docs", "skipped", "turned off")
+    else:
+        docs = render_data_docs(analysis, sheet)
+        if not docs:
+            _record(results, "data docs", "skipped", "no data files, notebooks or models")
+        for rel, text in docs.items():
+            _write_generated(root, rel, text, results)
+
     # AGENTS.md
     if not options.agents_md:
         _record(results, "AGENTS.md", "skipped", "turned off")
@@ -237,7 +254,46 @@ def generate_project_files(root: Path, context: GenerationContext,
         _record(results, "AGENTS.md", "kept", "already there")
     else:
         _write(root, "AGENTS.md", templates.agents_md(facts, requirements, installable, checks), results)
+
+    # CHANGELOG.md, CONTRIBUTING.md, CITATION.cff
+    if not options.project_docs:
+        _record(results, "CHANGELOG.md, CONTRIBUTING.md", "skipped", "turned off")
+    else:
+        _project_docs(root, context, sheet, results)
     return results, facts
+
+
+def _write_generated(root: Path, rel: str, text: str, results: list[dict]) -> None:
+    """Writes a doc Velora owns: refreshed when Velora wrote it before, kept when someone else did."""
+    target = root / rel
+    if target.exists() and templates.GENERATED_MARK not in target.read_text(encoding="utf-8", errors="replace"):
+        _record(results, rel, "kept", "already there (not written by Velora)")
+        return
+    _write(root, rel, text, results)
+
+
+def _project_docs(root: Path, context: "GenerationContext", sheet, results: list[dict]) -> None:
+    created = [r["path"] for r in results if r["status"] == "created"]
+    if "student" in sheet.profiles:
+        _record(results, "CHANGELOG.md, CONTRIBUTING.md", "skipped", "not needed for student projects")
+    else:
+        found = projectdocs.existing(root, projectdocs.CHANGELOG_NAMES)
+        if found:
+            _record(results, found, "kept", "already there")
+        elif not any(a != b for a, b in context.file_mapping.items()):
+            _record(results, "CHANGELOG.md", "skipped", "no files moved")
+        else:
+            _write(root, "CHANGELOG.md", projectdocs.changelog(context.file_mapping, context.persona, created), results)
+        if (root / "CONTRIBUTING.md").exists():
+            _record(results, "CONTRIBUTING.md", "kept", "already there")
+        else:
+            _write(root, "CONTRIBUTING.md", projectdocs.contributing(root, sheet, context.project_name), results)
+    if "research" in sheet.profiles:
+        if (root / "CITATION.cff").exists():
+            _record(results, "CITATION.cff", "kept", "already there")
+        else:
+            spdx, _ = license_name(root)
+            _write(root, "CITATION.cff", projectdocs.citation(context.project_name, context.remote, spdx), results)
 
 
 def _write_reference(root: Path, sheet, results: list[dict]) -> None:
