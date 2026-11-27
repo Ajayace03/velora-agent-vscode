@@ -107,6 +107,24 @@ def user_code_env(extra: dict | None = None) -> dict:
     return env
 
 
+def read_exact(path: Path) -> str:
+    """A UTF-8 text file exactly as stored: line endings untouched (CRLF stays CRLF, mixed
+    stays mixed) and a byte-order mark kept as a leading U+FEFF. Pair with write_exact, so
+    rewriting a file changes only what was rewritten."""
+    return Path(path).read_bytes().decode("utf-8")
+
+
+def write_exact(path: Path, text: str) -> None:
+    """Writes text without newline translation (Path.write_text would turn LF into CRLF on Windows)."""
+    Path(path).write_bytes(text.encode("utf-8"))
+
+
+def newline_of(text: str) -> str:
+    """The line ending a text mostly uses."""
+    crlf = text.count("\r\n")
+    return "\r\n" if crlf > text.count("\n") - crlf else "\n"
+
+
 def importable_name(name: str) -> str:
     """A folder/module name Python can import: keywords get PEP 8's trailing underscore
     (`import` -> `import_`, `class` -> `class_`)."""

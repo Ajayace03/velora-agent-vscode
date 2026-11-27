@@ -7,6 +7,7 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 ## [2.0.0] - Unreleased
 
 ### Fixed
+- Rewritten files keep their line endings and byte-order mark: on Windows, files with LF endings were written back with CRLF (and on Linux/macOS CRLF became LF), so git showed every rewritten file as completely changed; a UTF-8 BOM was dropped, and a file with one was rewritten even when nothing in it changed. Applies to the restructure, import repair and sync
 - Module names inside strings follow the move: `mock.patch("module.name")`, `mock.patch.dict(...)`, `importlib.import_module(...)`, `reload` and `find_spec`. Tests that patch by name used to fail after a restructure; verification now also flags such strings when they stop resolving (found by the evaluation harness)
 - Folders and modules are never named after Python keywords: a group of `import_*.py` modules became an `import/` package, which cannot be imported (now `import_/`, PEP 8 style); the plan validator also fixes such names in AI answers and edited plans (found by the evaluation harness)
 - Entry-point smoke runs (`velora.runEntryPoints`) now run on a scratch copy like the other code-running checks, so files they write can no longer end up in the project or in Velora's git commit

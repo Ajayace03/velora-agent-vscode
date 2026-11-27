@@ -19,7 +19,9 @@ from pathlib import Path, PurePosixPath
 import libcst as cst
 from libcst.helpers import get_full_name_for_node
 
-from velora.common import import_package_parts, module_name_for, module_names_for_existing
+from velora.common import (
+    import_package_parts, module_name_for, module_names_for_existing, newline_of, read_exact, write_exact,
+)
 
 # Calls whose first string argument names a module (or something inside one).
 MODULE_STRING_CALLS = {"patch", "dict", "import_module", "reload", "find_spec"}
@@ -309,11 +311,13 @@ class RewriteReport:
 
 def rewrite_python(source: str, rel_path: str, file_mapping: dict, module_mapping: dict,
                    data_mapping: dict, paths_relative_to_file: bool = False):
-    """Returns (new_source, transformer)."""
-    tree = cst.parse_module(source)
+    """Returns (new_source, transformer). A byte-order mark (U+FEFF, which LibCST drops)
+    is kept, so an unchanged file comes back identical."""
+    bom = "﻿" if source.startswith("﻿") else ""
+    tree = cst.parse_module(source[len(bom):])
     transformer = ImportRefactorTransformer(rel_path, file_mapping, module_mapping, data_mapping,
                                             paths_relative_to_file)
-    return tree.visit(transformer).code, transformer
+    return bom + tree.visit(transformer).code, transformer
 
 
 _MAGIC = re.compile(r"^(\s*)([%!?].*)$")
@@ -392,27 +396,33 @@ def rewrite_project_copy(copy_root: Path, file_mapping: dict) -> RewriteReport:
     for rel in file_mapping:
         path = copy_root / rel
         try:
+            # Files are read and written exactly (read_exact/write_exact): line endings and a
+            # byte-order mark stay as they were, so only rewritten lines change.
             if rel.endswith(".py"):
-                source = path.read_text(encoding="utf-8")
+                source = read_exact(path)
                 new, transformer = rewrite_python(source, rel, file_mapping, module_mapping, data_mapping)
                 if _is_config_file(rel):  # setup.py / noxfile.py: entry-point strings too
                     new = rewrite_config_text(new, moved_paths, module_mapping)
                 report.warnings += [f"{rel}: {w}" for w in transformer.warnings]
                 report.data_paths += [f"{rel}: '{o}' -> '{n}'" for o, n in transformer.data_rewrites]
                 if new != source:
-                    path.write_text(new, encoding="utf-8")
+                    write_exact(path, new)
                     report.python_files.append(rel)
             elif rel.endswith(".ipynb"):
-                new = rewrite_notebook(path.read_text(encoding="utf-8"), rel, file_mapping, module_mapping,
-                                       data_mapping, report)
+                text = read_exact(path)
+                bom = "﻿" if text.startswith("﻿") else ""
+                body = text[len(bom):]
+                new = rewrite_notebook(body, rel, file_mapping, module_mapping, data_mapping, report)
                 if new is not None:
-                    path.write_text(new, encoding="utf-8")
+                    if newline_of(body) == "\r\n":
+                        new = new.replace("\n", "\r\n")    # json.dumps writes LF; keep the file's endings
+                    write_exact(path, bom + new)
                     report.notebooks.append(rel)
             elif _is_config_file(rel):
-                text = path.read_text(encoding="utf-8")
+                text = read_exact(path)
                 new = rewrite_config_text(text, moved_paths, module_mapping)
                 if new != text:
-                    path.write_text(new, encoding="utf-8")
+                    write_exact(path, new)
                     report.config_files.append(rel)
         except (UnicodeDecodeError, cst.ParserSyntaxError) as e:
             report.warnings.append(f"{rel}: could not be parsed ({type(e).__name__}); left unchanged")

@@ -25,7 +25,7 @@ from pathlib import Path, PurePosixPath
 
 from velora import gitops
 from velora.analysis import ProjectAnalysis, analyze_project
-from velora.common import PERSONAS, module_names_for_existing
+from velora.common import PERSONAS, module_names_for_existing, write_exact
 from velora.rules import (
     _relocate,
     adjust_for_frameworks,
@@ -244,7 +244,7 @@ def restore_inplace(root: Path, run_dir: Path, placements: dict[str, str], rewri
     """Undoes an in-place sync: moves files back and puts back rewritten and repaired ones."""
     from velora.restructure import _prune_empty_dirs
     for path, source in repaired.items():           # repaired files, by their new path
-        (root / path).write_text(source, encoding="utf-8")
+        write_exact(root / path, source)
     moved_from = set()
     for src, dst in placements.items():
         if (root / dst).exists():
