@@ -7,10 +7,11 @@
 from __future__ import annotations
 
 import ast
+import re
 import warnings
 
 from velora.analysis import ImportRef, ProjectAnalysis
-from velora.common import read_source
+from velora.common import GENERATED_MODULE_BYTES, parse_python, read_source
 from velora.verify.model import CheckRun, Finding
 
 
@@ -22,6 +23,14 @@ def check_syntax(analysis: ProjectAnalysis) -> CheckRun:
         except (OSError, UnicodeDecodeError) as e:
             run.findings.append(Finding("syntax", "unreadable", path, 0, f"Cannot read {path}: {e}",
                                         symbol=type(e).__name__))
+            continue
+        facts = analysis.modules.get(path)
+        if len(source) > GENERATED_MODULE_BYTES and facts is not None:
+            # A generated module: the analysis has parsed it already; compiling it again would
+            # build another multi-gigabyte tree. Use what the analysis found.
+            if facts.parse_error:
+                run.findings.append(Finding("syntax", "syntax-error", path, 0, f"{path}: {facts.parse_error}",
+                                            symbol=facts.parse_error))
             continue
         try:
             with warnings.catch_warnings():
@@ -103,8 +112,10 @@ def _bind_target(node: ast.AST, names: set[str]) -> None:
 def top_level_names(source: str) -> tuple[set[str], bool]:
     """Names a module defines at import time, and whether it is dynamic (star
     imports, module __getattr__, globals() writes) so missing names can't be judged."""
+    if len(source) > GENERATED_MODULE_BYTES:
+        return _generated_top_level_names(source)
     try:
-        tree = ast.parse(source)
+        tree = parse_python(source)
     except (SyntaxError, ValueError):
         return set(), True
     names: set[str] = set()
@@ -172,6 +183,33 @@ def _bases(importer: str, ref: ImportRef) -> list[str]:
         base = package[:len(package) - (ref.level - 1)]
         return [".".join(base + (ref.module.split(".") if ref.module else []))]
     return [ref.module] + ([".".join(package + [ref.module])] if package else [])
+
+
+_TOP_BINDING = re.compile(r"^(?:(?:class|def|async[ \t]+def)[ \t]+([A-Za-z_]\w*)|([A-Za-z_]\w*)[ \t]*(?::[^=\n]*)?=(?!=))",
+                          re.M)
+
+
+def _generated_top_level_names(source: str) -> tuple[set[str], bool]:
+    """top_level_names for a generated module, from its column-0 definitions, assignments and
+    import statements (no full parse: see analysis.generated_module_facts)."""
+    from velora.analysis import _IMPORT_LINE, _statement_at
+    names = {a or b for a, b in _TOP_BINDING.findall(source)}
+    dynamic = bool(re.search(r"^def[ \t]+__getattr__|globals\(\)", source, re.M))
+    for match in _IMPORT_LINE.finditer(source):
+        if source[match.start()] in " \t":
+            continue                                    # nested imports bind nothing at module level
+        try:
+            node = ast.parse(_statement_at(source, match.start()).strip()).body[0]
+        except (SyntaxError, ValueError, IndexError):
+            continue
+        for alias in getattr(node, "names", []):
+            if alias.name == "*":
+                dynamic = True
+            elif isinstance(node, ast.Import):
+                names.add(alias.asname or alias.name.split(".")[0])
+            else:
+                names.add(alias.asname or alias.name)
+    return names, dynamic
 
 
 def check_names(analysis: ProjectAnalysis) -> CheckRun:

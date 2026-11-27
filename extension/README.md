@@ -347,6 +347,16 @@ The AI adapts its restructuring approach based on your selected persona:
 ### An import was "left unchanged"
 - Velora rewrites absolute, relative and dotted imports (including `import pkg.module` and its `pkg.module.x` uses). Imports it cannot resolve safely, such as names imported from one module that now live in several, are listed in the output panel so you can update them by hand.
 
+### "Your git pre-commit hook rejected Velora's commit"
+- Git mode commits with your own git settings, so your pre-commit hooks run. Velora rolled everything back; fix what the hook reports and run again, or use copy mode.
+- "git commit did not finish within 120 s" usually means commit signing is waiting for a passphrase: unlock your key first, or use copy mode.
+
+### "Another Velora run is working on this project"
+- Only one change at a time per project (another window, an AI agent, a terminal). Wait for it to finish. A crashed run never leaves the project locked.
+
+### Update Docs "kept" a file
+- Docs you wrote, or Velora docs you edited, are never replaced. To get Velora's version back, delete the file (or your changes) and run Update Docs again.
+
 ### "Git-branch mode is not available"
 - The project must be in a git repository with a current branch and no uncommitted, untracked or staged changes. Commit, stash or `.gitignore` them, then plan again.
 

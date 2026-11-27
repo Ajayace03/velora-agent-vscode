@@ -26,6 +26,7 @@ from pathlib import Path, PurePosixPath
 from velora import gitops
 from velora.analysis import ProjectAnalysis, analyze_project
 from velora.common import PERSONAS, module_names_for_existing, write_source
+from velora.runlock import locked
 from velora.rules import (
     _relocate,
     adjust_for_frameworks,
@@ -259,6 +260,17 @@ def restore_inplace(root: Path, run_dir: Path, placements: dict[str, str], rewri
     _prune_empty_dirs(root, moved_from)
 
 
+def _work_dir_of(project_path, *args, work_dir=None, **kwargs) -> Path:
+    from velora.pipeline import work_dir_for
+    return Path(work_dir).resolve() if work_dir else work_dir_for(str(Path(project_path).expanduser().resolve()), None)
+
+
+def _hashes(root: Path, paths) -> dict[str, str]:
+    import hashlib
+    return {p: hashlib.sha256((root / p).read_bytes()).hexdigest() for p in sorted(set(paths)) if (root / p).is_file()}
+
+
+@locked(_work_dir_of)
 def apply_sync(project_path: str, emit=None, mode: str = "auto", persona: str | None = None,
                placements: dict | None = None, verify=None, offline: bool = True, dry_run: bool = False,
                work_dir: str | None = None) -> dict:
@@ -374,6 +386,9 @@ def apply_sync(project_path: str, emit=None, mode: str = "auto", persona: str | 
         raise
     run["status"] = "applied"
     run["verification"] = _verification_summary(verification)
+    if not use_git:     # what the files look like now, so undo can tell if you edited them since
+        run["after"] = _hashes(root, list(chosen.values()) + [p for p in applied.get("rewritten", []) if p not in chosen]
+                               + list(repaired))
     _update_run(work, run)
     where = f"branch {run['branch']} (commit {run['commit'][:8]})" if use_git else "in place (backed up for undo)"
     _progress(emit, 0, "Complete", f"Placed {len(chosen)} new file(s), {where}.")
@@ -386,6 +401,13 @@ def apply_sync(project_path: str, emit=None, mode: str = "auto", persona: str | 
 
 def undo_sync(work_dir: Path, run: dict) -> str:
     root = Path(run["projectRoot"])
+    after = run.get("after") or {}
+    edited = sorted(p for p, digest in _hashes(root, after).items() if digest != after[p])
+    edited += sorted(p for p in after if not (root / p).exists())
+    if edited:
+        raise ValueError(f"These files changed after the sync: {', '.join(edited[:5])}"
+                         f"{' and more' if len(edited) > 5 else ''}. Undoing would lose those changes; move the "
+                         "files back by hand, or put the changes aside and undo again.")
     run_dir = Path(work_dir) / "runs" / run["runId"]
     repaired_file = run_dir / "repaired.json"
     repaired = json.loads(repaired_file.read_text(encoding="utf-8")) if repaired_file.exists() else {}

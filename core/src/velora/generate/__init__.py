@@ -211,12 +211,12 @@ def generate_project_files(root: Path, context: GenerationContext,
         _record(results, "MIGRATION.md", "skipped", "turned off")
     elif not moved:
         _record(results, "MIGRATION.md", "skipped", "no files moved")
-    elif migration.exists() and templates.GENERATED_MARK not in migration.read_text(encoding="utf-8", errors="replace"):
-        _record(results, "MIGRATION.md", "kept", "already there (not written by Velora)")
+    elif why := templates.velora_owned(migration):
+        _record(results, "MIGRATION.md", "kept", why)
     else:
-        _write(root, "MIGRATION.md", templates.migration_md(
+        _write(root, "MIGRATION.md", templates.stamp(templates.migration_md(
             facts, context.file_mapping, context.module_mapping, context.data_paths, context.persona,
-            context.mode, context.branch, context.original_branch), results)
+            context.mode, context.branch, context.original_branch)), results)
 
     # Reference docs and package docstrings, from the fact sheet (no AI)
     sheet = build_fact_sheet(root, analysis, context.persona)
@@ -265,12 +265,13 @@ def generate_project_files(root: Path, context: GenerationContext,
 
 
 def _write_generated(root: Path, rel: str, text: str, results: list[dict]) -> None:
-    """Writes a doc Velora owns: refreshed when Velora wrote it before, kept when someone else did."""
-    target = root / rel
-    if target.exists() and templates.GENERATED_MARK not in target.read_text(encoding="utf-8", errors="replace"):
-        _record(results, rel, "kept", "already there (not written by Velora)")
+    """Writes a doc Velora owns: refreshed when Velora wrote it before and nobody edited it,
+    kept when someone else wrote it or edited it."""
+    why = templates.velora_owned(root / rel)
+    if why:
+        _record(results, rel, "kept", why)
         return
-    _write(root, rel, text, results)
+    _write(root, rel, templates.stamp(text), results)
 
 
 def _project_docs(root: Path, context: "GenerationContext", sheet, results: list[dict]) -> None:
@@ -300,9 +301,12 @@ def _project_docs(root: Path, context: "GenerationContext", sheet, results: list
 def _write_reference(root: Path, sheet, results: list[dict]) -> None:
     folder = root / REFERENCE_DIR
     existing = sorted(folder.glob("*.md")) if folder.is_dir() else []
-    if any(templates.GENERATED_MARK not in p.read_text(encoding="utf-8", errors="replace") for p in existing):
-        _record(results, f"{REFERENCE_DIR}/", "kept", "already there (not written by Velora)")
-        return
+    for page in existing:               # one page written or edited by people: keep the whole folder
+        why = templates.velora_owned(page)
+        if why:
+            detail = why if why != templates.EDITED else f"you edited {page.name} since Velora wrote it"
+            _record(results, f"{REFERENCE_DIR}/", "kept", detail)
+            return
     files = render_reference(sheet)
     if not files:
         _record(results, f"{REFERENCE_DIR}/", "skipped", "no public code to document")
@@ -311,7 +315,7 @@ def _write_reference(root: Path, sheet, results: list[dict]) -> None:
         old.unlink()
     folder.mkdir(parents=True, exist_ok=True)
     for name, text in files.items():
-        (folder / name).write_text(text, encoding="utf-8", newline="\n")
+        (folder / name).write_text(templates.stamp(text), encoding="utf-8", newline="\n")
     pages = ", ".join(sorted(n[:-3] for n in files))
     _record(results, f"{REFERENCE_DIR}/", "created", pages)
 

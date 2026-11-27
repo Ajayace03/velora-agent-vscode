@@ -7,6 +7,15 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 ## [2.0.0] - Unreleased
 
 ### Fixed
+- Big generated Python files no longer stall a run: a 20 MB module took over 20 minutes and 3.4 GB of memory, now 2 seconds and under 100 MB. Modules over 1 MB are read from their imports and top-level definitions (they are still moved, rewritten and checked) and left out of the API reference; files with nothing to rewrite are not parsed; the docs check no longer slows down with the number of names
+- Undoing an older run no longer deletes a newer run's output: only the newest run on a folder can be undone (two copy runs share `structured_project/`)
+- Two Velora runs on the same project at once (two windows, an AI agent) no longer collide: each change takes a lock on the project and the second is refused with a clear message; the lock is released even if Velora is killed
+- Files inside a nested git repository (vendored code, a submodule) are left where they are
+- Notebook magics follow the move: `%run helpers.py` and `!python scripts/x.py data.csv` point at the new paths
+- Update Docs leaves alone any Velora doc you edited (README, PROJECT_WORKFLOW.md, reference pages, data docs, ARCHITECTURE.md): each doc ends with an invisible fingerprint of its own text, and edited docs are listed as kept. A README you wrote after the restructure is never replaced
+- An in-place sync can't be undone over changes you made afterwards: Undo names the changed files instead of losing them
+- Git mode: a pre-commit hook that rejects Velora's commit is named and quoted in the error; a commit still waiting after 120 s (for example a signing passphrase prompt) is stopped and the run rolled back
+- A damaged plan file and a failed phase now say what went wrong instead of a raw error or "see the output above"
 - Symbolic links and Windows junctions are no longer followed out of the project: their files were planned, copied and, in git mode, moved out of the linked folder
 - A case-only rename in an edited plan (`Utils.py` → `utils.py`) is applied and committed; it was silently ignored (and git on Windows/macOS kept the old name)
 - Python files with a coding comment (`# -*- coding: latin-1 -*-`) are read, checked and rewritten in their declared encoding; they were left unchanged, so their imports broke silently

@@ -5,6 +5,8 @@ Everything here is computed from the source with `ast`; nothing is sent anywhere
 from __future__ import annotations
 
 import ast
+import functools
+import re
 import sys
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -12,7 +14,7 @@ from pathlib import Path, PurePosixPath
 
 import networkx as nx
 
-from velora.common import module_names_for_existing, read_source
+from velora.common import GENERATED_MODULE_BYTES, module_names_for_existing, parse_python, read_source
 from velora.scan import ASSET_SUFFIXES, DATA_SUFFIXES, MODEL_SUFFIXES, Inventory, scan_project
 
 _FILE_SUFFIXES = DATA_SUFFIXES | MODEL_SUFFIXES | ASSET_SUFFIXES | {".json", ".yaml", ".yml", ".txt", ".ipynb"}
@@ -123,10 +125,64 @@ def _looks_like_file(value: str) -> bool:
     return suffix in _FILE_SUFFIXES
 
 
+@functools.lru_cache(maxsize=4)
+def _big_module_facts(source: str, path: str) -> "ModuleFacts":
+    """module_facts for big files, remembered: a run analyses the project several times, and
+    walking a multi-megabyte module's tree each time dominated the run. Nothing changes a
+    ModuleFacts after it is built, so sharing one is safe."""
+    if len(source) > GENERATED_MODULE_BYTES:
+        return generated_module_facts(source, path)
+    return module_facts(source, path)
+
+
+_IMPORT_LINE = re.compile(r"^[ \t]*(?:from[ \t]+\.*[\w.]*[ \t]+import\b|import[ \t]+[\w.])", re.M)
+_TOP_DEF = re.compile(r"^(class|def|async[ \t]+def)[ \t]+([A-Za-z_]\w*)", re.M)
+
+
+def _statement_at(source: str, start: int) -> str:
+    """The import statement starting at `start`: one line, plus continuation lines for a
+    trailing backslash or an open parenthesis."""
+    end = source.find("\n", start)
+    end = len(source) if end < 0 else end
+    statement = source[start:end]
+    while statement.rstrip().endswith("\\") or statement.count("(") > statement.count(")"):
+        if end >= len(source):
+            break
+        nxt = source.find("\n", end + 1)
+        nxt = len(source) if nxt < 0 else nxt
+        statement += "\n" + source[end + 1:nxt]
+        end = nxt
+    return statement
+
+
+def generated_module_facts(source: str, path: str) -> ModuleFacts:
+    """Facts of a generated module (over GENERATED_MODULE_BYTES) from its import lines and
+    top-level definitions, without parsing the whole file: the syntax tree of a 20 MB module
+    takes gigabytes of memory, and generated code needs only its imports checked."""
+    facts = ModuleFacts(path=path)
+    line, last = 1, 0
+    for match in _IMPORT_LINE.finditer(source):
+        line += source.count("\n", last, match.start())
+        last = match.start()
+        try:
+            node = ast.parse(_statement_at(source, match.start()).strip()).body[0]
+        except (SyntaxError, ValueError, IndexError):
+            continue
+        if isinstance(node, ast.Import):
+            facts.imports += [ImportRef(alias.name, (), 0, line) for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            facts.imports.append(ImportRef(node.module or "", tuple(a.name for a in node.names), node.level or 0, line))
+    for kind, name in _TOP_DEF.findall(source):
+        if not name.startswith("_"):
+            (facts.classes if kind == "class" else facts.functions).append(name)
+    facts.is_entry_point = bool(re.search(r"^if[ \t]+__name__[ \t]*==", source, re.M))
+    return facts
+
+
 def module_facts(source: str, path: str) -> ModuleFacts:
     facts = ModuleFacts(path=path)
     try:
-        tree = ast.parse(source)
+        tree = parse_python(source)
     except (SyntaxError, ValueError) as e:
         facts.parse_error = f"{type(e).__name__}: {e}"
         return facts
@@ -257,7 +313,7 @@ def analyze_project(root: Path, extra_ignored: Iterable[Path] = (), inventory: I
         except (OSError, UnicodeDecodeError) as e:
             modules[path] = ModuleFacts(path=path, parse_error=str(e))
             continue
-        modules[path] = module_facts(source, path)
+        modules[path] = _big_module_facts(source, path) if len(source) > 100_000 else module_facts(source, path)
 
     index = ModuleIndex(python_paths)
     index.top_level |= set(internal_hint)

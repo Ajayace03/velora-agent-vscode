@@ -4,6 +4,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+from velora.common import GENERATED_MODULE_BYTES, parse_python, read_source
 from velora.analysis import ImportRef, ProjectAnalysis
 
 
@@ -18,7 +19,9 @@ class Trees:
     def get(self, path: str) -> ast.Module | None:
         if path not in self._cache:
             try:
-                self._cache[path] = ast.parse((self.root / path).read_text(encoding="utf-8"))
+                source = read_source(self.root / path)
+                # A generated multi-megabyte module would add thousands of names to the docs.
+                self._cache[path] = None if len(source) > GENERATED_MODULE_BYTES else parse_python(source)
             except (OSError, UnicodeDecodeError, SyntaxError, ValueError):
                 self._cache[path] = None
         return self._cache[path]

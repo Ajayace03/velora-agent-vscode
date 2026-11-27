@@ -95,12 +95,15 @@ class OddProjectTests(EdgeCase):
 
     def test_syntax_errors_are_moved_and_reported_not_new(self):
         root = self.project("syntax", {"main.py": "import util\nprint(util.X)\n", "util.py": "X = 1\n",
-                                       "broken.py": "def f(:\n", "py2.py": "print 'hi'\n"})
+                                       "broken.py": "import util\ndef f(:\n", "py2.py": "print 'hi'\n"})
         _, result, out = self.apply(root)
         self.assertTrue(result["verification"]["passed"])               # broken before too: not new
         self.assertEqual(len(self.moved(result)), 4)
+        # It names a moved module but can't be parsed: left unchanged, and the result says so.
         self.assertTrue(any("broken.py" in w and "left unchanged" in w for w in result["rewrites"]["warnings"]))
-        self.assertEqual((out / self.moved(result)["broken.py"]).read_text(), "def f(:\n")
+        self.assertEqual((out / self.moved(result)["broken.py"]).read_text(), "import util\ndef f(:\n")
+        # py2.py has nothing to rewrite, so it is moved as it is without being parsed.
+        self.assertEqual((out / self.moved(result)["py2.py"]).read_text(), "print 'hi'\n")
 
     def test_namespace_packages_and_main_module(self):
         root = self.project("namespace", {"main.py": "import ns.mod\nprint(ns.mod.X)\n", "ns/mod.py": "X = 1\n",

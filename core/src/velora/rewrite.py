@@ -333,6 +333,36 @@ def rewrite_python(source: str, rel_path: str, file_mapping: dict, module_mappin
 _MAGIC = re.compile(r"^(\s*)([%!?].*)$")
 
 
+_REWRITE_HINTS = ("import", "patch", "reload", "find_spec")
+
+
+def _may_need_rewrite(source: str, data_names: set[str]) -> bool:
+    """False when a file cannot contain anything the rewrite changes (no import statement or
+    call, no patch/reload/find_spec string, no moved data file's name): it is not parsed.
+    Generated modules with no imports, megabytes long, were the slowest part of a run."""
+    return any(hint in source for hint in _REWRITE_HINTS) or any(name in source for name in data_names)
+
+
+def _rewrite_magic(magic: str, rel_path: str, file_mapping: dict) -> str:
+    """Paths in a notebook magic (`%run helpers.py`, `!python scripts/x.py data.csv`) that name
+    project files, relative to the notebook: rewritten for the new places of both."""
+    old_dir = PurePosixPath(rel_path).parent.as_posix()
+    new_dir = PurePosixPath(file_mapping.get(rel_path, rel_path)).parent.as_posix()
+
+    def fix(match: re.Match) -> str:
+        token = match.group(0)
+        bare = token.strip("'\"")
+        if not bare or bare.startswith(("-", "%", "!", "$")) or not ("/" in bare or "." in bare):
+            return token
+        target = os.path.normpath(os.path.join(old_dir, bare)).replace("\\", "/")
+        new = file_mapping.get(target)
+        if new is None:
+            return token
+        moved = os.path.relpath(new, new_dir).replace("\\", "/")
+        return token if moved == bare else token.replace(bare, moved)
+    return re.sub(r"\S+", fix, magic)
+
+
 def _snippet(node: cst.CSTNode, limit: int = 80) -> str:
     code = " ".join(cst.Module(body=[]).code_for_node(node).split())
     return code if len(code) <= limit else code[:limit - 1] + "…"
@@ -370,7 +400,10 @@ def rewrite_notebook(text: str, rel_path: str, file_mapping: dict, module_mappin
             report.warnings.append(f"{rel_path}: cell {index + 1} could not be parsed; left unchanged")
             continue
         for key, magic in magics.items():
-            new_code = new_code.replace(f"{key} = 0", magic)
+            fixed = _rewrite_magic(magic, rel_path, file_mapping)
+            if fixed != magic:
+                report.data_paths.append(f"{rel_path}: '{magic.strip()}' -> '{fixed.strip()}'")
+            new_code = new_code.replace(f"{key} = 0", fixed)
         report.data_paths += [f"{rel_path}: '{o}' -> '{n}'" for o, n in transformer.data_rewrites]
         if new_code != code:
             changed = True
@@ -407,6 +440,7 @@ def rewrite_project_copy(copy_root: Path, file_mapping: dict) -> RewriteReport:
     module_mapping = build_module_mapping(file_mapping)
     data_mapping = build_data_mapping(file_mapping)
     moved_paths = {s: d for s, d in file_mapping.items() if s != d}
+    data_names = {PurePosixPath(old).name for old in data_mapping}
     report = RewriteReport()
     for rel in file_mapping:
         path = copy_root / rel
@@ -415,6 +449,8 @@ def rewrite_project_copy(copy_root: Path, file_mapping: dict) -> RewriteReport:
             # byte-order mark stay as they were, so only rewritten lines change.
             if rel.endswith(".py"):
                 source = read_source(path)            # in its declared encoding (PEP 263)
+                if not _may_need_rewrite(source, data_names) and not _is_config_file(rel):
+                    continue                          # nothing in it can name a moved file: skip parsing
                 new, transformer = rewrite_python(source, rel, file_mapping, module_mapping, data_mapping)
                 if _is_config_file(rel):  # setup.py / noxfile.py: entry-point strings too
                     new = rewrite_config_text(new, moved_paths, module_mapping)

@@ -19,6 +19,7 @@ from pathlib import Path
 from velora import llm
 from velora.common import PHASE1_METADATA_FILE, iter_project_files
 from velora.generate import GenerateOptions, GenerationContext
+from velora.runlock import locked
 
 DOCS_RUN_MODE = "docs"
 # The generated files that are docs; pyproject.toml, CI, pre-commit, the test skeleton
@@ -98,6 +99,12 @@ def detect_persona(root: Path, work_dir: Path | None = None) -> str:
     return "Developer"
 
 
+def _work_dir_of(project_path, *args, work_dir=None, **kwargs) -> Path:
+    from velora.pipeline import work_dir_for
+    return Path(work_dir).resolve() if work_dir else work_dir_for(str(Path(project_path).expanduser().resolve()), None)
+
+
+@locked(_work_dir_of)
 def update_docs(project_path: str, emit=None, offline: bool = False, deep: bool = False,
                 persona: str | None = None, turned_off: list[str] | None = None,
                 prose: dict | None = None, work_dir: str | None = None) -> dict:
@@ -159,7 +166,8 @@ def update_docs(project_path: str, emit=None, offline: bool = False, deep: bool 
     updated = sorted(rel for rel in before if rel in after and after[rel] != before[rel])
     for rel in set(before) - set(updated):          # keep backups of changed files only
         (backup / rel).unlink(missing_ok=True)
-    kept = [g["path"] for g in generated if g["status"] == "kept" and "not written by Velora" in g.get("detail", "")]
+    kept = [g["path"] for g in generated if g["status"] == "kept"
+            and ("not written by Velora" in g.get("detail", "") or "edited" in g.get("detail", ""))] + agent.kept
     findings = check_docs(root, analyze_project(root, ignored)).findings
     problems = [{"path": f.path, "code": f.code, "message": f.message} for f in findings]
     usage = llm.usage.as_dict()

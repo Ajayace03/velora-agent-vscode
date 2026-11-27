@@ -29,6 +29,7 @@ from velora.restructure import (
     OUTPUT_MARKER, apply_phase2, plan_phase2, prepare_output_folder, validate_file_mapping,
 )
 from velora.docs_writer import DocsProse
+from velora.runlock import locked
 from velora.generate import GenerateOptions, GenerationContext
 from velora.rewrite import build_module_mapping
 from velora.verification import baseline as verify_baseline, print_report, verify_result
@@ -89,14 +90,16 @@ def _progress(emit: Emit, phase: int, status: str, message: str) -> None:
 
 def _run_phase(emit: Emit, number: int, name: str, exit_code: int, func, **kwargs) -> None:
     _progress(emit, number, "Running", f"{name}...")
+    error = None
     try:
         ok = func(**kwargs)
     except Exception as e:
         traceback.print_exc()
-        ok = False
+        ok, error = False, e
         _progress(emit, number, "Error", f"Phase {number} failed: {e}")
     if not ok:
-        message = f"Phase {number} ({name}) failed. See the output above for details."
+        reason = f": {type(error).__name__}: {error}" if error is not None else ""
+        message = f"Phase {number} ({name}) failed{reason}. See the output above for details."
         _progress(emit, number, "Error", message)
         raise PipelineError(number, exit_code, message)
     _progress(emit, number, "Success", f"{name} complete.")
@@ -185,7 +188,10 @@ def load_plan(work_dir: Path, plan_id: str) -> dict:
     path = Path(work_dir) / PLANS_DIR / f"{plan_id}.json"
     if not plan_id or "/" in plan_id or "\\" in plan_id or not path.exists():
         raise ValueError(f"unknown plan: {plan_id}")
-    return json.loads(path.read_text(encoding="utf-8"))
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError) as e:
+        raise ValueError(f"plan {plan_id} is damaged ({e}); plan the restructure again") from e
 
 
 # ---------------------------------------------------------------------------
@@ -225,6 +231,7 @@ def _save_originals(project_root: Path, originals: Path, mode: str, old_paths: l
             saved.write_bytes(content)
 
 
+@locked(lambda work_dir, *args, **kwargs: work_dir)
 def apply_plan(work_dir: Path, plan_id: str, emit: Emit, file_mapping: dict | None = None,
                mode: str = "copy", run_entry_points: bool | None = None,
                verify: VerifyOptions | dict | None = None,
@@ -432,6 +439,7 @@ def _verification_summary(report: dict) -> dict:
             "newWarnings": report.get("newWarnings", 0), "repairs": len(report.get("repairs", []))}
 
 
+@locked(lambda work_dir, *args, **kwargs: work_dir)
 def verify_run(work_dir: Path, run_id: str | None = None, options: VerifyOptions | dict | None = None) -> dict:
     """Checks an applied run's result again against the baseline saved when it was
     applied (read-only: no repairs). For `velora verify` and the RPC `verify` method."""
@@ -494,6 +502,7 @@ def _rollback_git(project_root: Path, run: dict) -> None:
         gitops.git(project_root, "branch", "-D", branch, check=False)
 
 
+@locked(lambda work_dir, *args, **kwargs: work_dir)
 def undo_run(work_dir: Path, run_id: str | None = None) -> dict:
     """Undoes a run: removes the copy-mode output folder, or deletes the git branch
     (switching back to the original branch). Also recovers interrupted runs."""
@@ -504,6 +513,12 @@ def undo_run(work_dir: Path, run_id: str | None = None) -> dict:
     if not candidates:
         raise ValueError(f"no run to undo{f' with id {run_id}' if run_id else ''}")
     run = candidates[-1]
+    later = runs[runs.index(run) + 1:]
+    newer = [r for r in later if r.get("status") in ("applied", "applying")
+             and Path(r.get("outputPath", "")) == Path(run.get("outputPath", ""))]
+    if newer:   # e.g. two copy runs share structured_project/: undoing the older would delete the newer
+        raise ValueError(f"Undo the newer run {newer[-1]['runId']} first: it changed the same folder after "
+                         f"run {run['runId']}.")
     project_root = Path(run["projectRoot"])
     if run["mode"] == "docs":
         from velora.docs_update import undo_docs

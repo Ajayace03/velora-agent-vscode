@@ -5,6 +5,7 @@ the project folder (pathspec "."), so a project inside a larger repository is sa
 """
 from __future__ import annotations
 
+import os
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,10 +15,16 @@ class GitError(RuntimeError):
     """A git command failed; the message is safe to show to the user."""
 
 
-def git(project_root: Path, *args: str, check: bool = True) -> str:
+# Velora commits with your git config, so your pre-commit hooks run and commit signing applies.
+# A commit that waits longer than this (e.g. a signing passphrase prompt nobody sees) is stopped.
+COMMIT_TIMEOUT = 120
+
+
+def git(project_root: Path, *args: str, check: bool = True, timeout: float | None = None) -> str:
     try:
         result = subprocess.run(["git", "-C", str(project_root), *args], capture_output=True, text=True,
-                                encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL)
+                                encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=timeout,
+                                env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
     except FileNotFoundError as e:
         raise GitError("git is not installed or not on PATH.") from e
     if check and result.returncode != 0:
@@ -62,9 +69,26 @@ def create_branch(project_root: Path, name: str) -> None:
 
 
 def commit_all(project_root: Path, message: str) -> str:
-    """Stages every change in the project folder and commits; returns the commit hash."""
+    """Stages every change in the project folder and commits; returns the commit hash.
+
+    The commit uses the user's git config: pre-commit hooks run and commit signing applies.
+    A rejecting hook, or a commit stuck waiting (a passphrase prompt), raises GitError with
+    a message saying so; the caller rolls the run back."""
     git(project_root, "add", "-A", "--", ".")
-    git(project_root, "commit", "-q", "-m", message)
+    try:
+        git(project_root, "commit", "-q", "-m", message, timeout=COMMIT_TIMEOUT)
+    except subprocess.TimeoutExpired as e:
+        lock = Path(project_root) / git(project_root, "rev-parse", "--git-path", "index.lock", check=False)
+        lock.unlink(missing_ok=True)          # left by the stopped commit; the rollback needs the index
+        raise GitError(f"git commit did not finish within {COMMIT_TIMEOUT} s. If commit signing is waiting for a "
+                       "passphrase, unlock your key first (or apply in copy mode); nothing was changed.") from e
+    except GitError as e:
+        hook = Path(project_root) / git(project_root, "rev-parse", "--git-path", "hooks/pre-commit", check=False)
+        if hook.is_file():
+            raise GitError(f"Your git pre-commit hook rejected Velora's commit, so nothing was changed. "
+                           f"It said: {str(e).removeprefix('git commit failed: ')}. Fix what it reports and run "
+                           "again, or apply in copy mode.") from e
+        raise
     return git(project_root, "rev-parse", "HEAD")
 
 

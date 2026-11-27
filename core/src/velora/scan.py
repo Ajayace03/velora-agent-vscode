@@ -134,6 +134,8 @@ def walk(root: Path, extra_ignored: Iterable[Path] = (), respect_gitignore: bool
         for d in sorted(dirnames):
             if is_ignored_dir(d) or (current / d).resolve() in skip or _is_link(current / d):
                 continue                    # linked folders and junctions are never followed
+            if (current / d / ".git").exists():
+                continue                    # a nested repository (vendored code, a submodule) is not moved
             if respect_gitignore and gitignore.ignored(rel_dir / d, is_dir=True):
                 if gitignored_out is not None:
                     gitignored_out.extend((rel_dir / d / f).as_posix().removeprefix("./")

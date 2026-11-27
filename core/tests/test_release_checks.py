@@ -16,7 +16,7 @@ from helpers import SRC, write_files
 
 from velora import llm
 from velora.docs_update import update_docs
-from velora.pipeline import RunOptions, apply_plan, create_plan, undo_run
+from velora.pipeline import RunOptions, apply_plan, create_plan
 
 CORPUS = Path(__file__).resolve().parents[2] / "corpus"
 FAST = ["--type-checker", "off", "--no-lint"]
@@ -170,24 +170,71 @@ class HostileProjectTests(TempCase):
             self.assertNotIn("sk-very-secret", escaped.read_text())
 
 
-class EditedReadmeTests(TempCase):
-    """I-09 / F3, as decided for now: Update Docs refreshes Velora's README even after you
-    edit it; your version is backed up and Undo brings it back."""
+class EditedDocsTests(TempCase):
+    """I-09 / F3, decided: Update Docs leaves alone any Velora doc you edited (each doc carries a
+    fingerprint of its own text) and refreshes the rest."""
 
-    def test_edited_velora_readme_is_refreshed_and_undo_restores_the_edit(self):
-        project = self.base / "shop"
-        write_files(project, {"pyproject.toml": "[project]\nname = 'shop'\n", "src/shop/__init__.py": "",
-                              "src/shop/core.py": "def total(xs):\n    return sum(xs)\n"})
-        work = str(self.base / "work")
-        update_docs(str(project), offline=True, work_dir=work)
-        readme = project / "README.md"
-        edited = readme.read_text(encoding="utf-8") + "\n## My notes\n\nKeep this.\n"
-        readme.write_text(edited, encoding="utf-8")
-        result = update_docs(str(project), offline=True, work_dir=work)
-        self.assertIn("README.md", result["updated"])
-        self.assertNotIn("Keep this.", readme.read_text(encoding="utf-8"))
-        undo_run(Path(work))
-        self.assertEqual(readme.read_text(encoding="utf-8"), edited)
+    def setUp(self):
+        super().setUp()
+        self.project = self.base / "shop"
+        write_files(self.project, {
+            "pyproject.toml": "[project]\nname = 'shop'\n", "src/shop/__init__.py": "",
+            "src/shop/core.py": "def total(xs):\n    return sum(xs)\n", "data/sales.csv": "a,b\n1,2\n"})
+        self.work = str(self.base / "work")
+        update_docs(str(self.project), offline=True, work_dir=self.work)
+
+    def add_code(self):
+        core = self.project / "src/shop/core.py"
+        core.write_text(core.read_text() + "\n\ndef mean(xs):\n    return 0\n", encoding="utf-8")
+
+    def test_edited_readme_is_kept_and_reported(self):
+        readme = self.project / "README.md"
+        for edit in (lambda t: t + "\n## My notes\n\nKeep this.\n",                 # added at the end
+                     lambda t: t.replace("# shop", "# Shop, by me", 1)):           # changed in the middle
+            edited = edit(readme.read_text(encoding="utf-8"))
+            readme.write_text(edited, encoding="utf-8")
+            self.add_code()
+            result = update_docs(str(self.project), offline=True, work_dir=self.work)
+            self.assertIn("README.md", result["kept"])
+            self.assertNotIn("README.md", result["updated"])
+            self.assertEqual(readme.read_text(encoding="utf-8"), edited)
+            self.assertIn("docs/reference/shop.md", result["updated"])         # unedited docs still refresh
+
+    def test_edited_reference_page_keeps_the_folder(self):
+        page = self.project / "docs/reference/shop.md"
+        page.write_text(page.read_text(encoding="utf-8").replace("# shop", "# shop (my notes)"), encoding="utf-8")
+        self.add_code()
+        result = update_docs(str(self.project), offline=True, work_dir=self.work)
+        self.assertIn("docs/reference/", result["kept"])
+        self.assertNotIn("`mean", page.read_text(encoding="utf-8"))
+
+    def test_edited_data_doc_and_workflow_are_kept(self):
+        data, workflow = self.project / "data/README.md", self.project / "PROJECT_WORKFLOW.md"
+        data.write_text(data.read_text(encoding="utf-8") + "\nSource: the 2025 survey.\n", encoding="utf-8")
+        workflow.write_text(workflow.read_text(encoding="utf-8").replace("## Overview", "## Overview (mine)"),
+                            encoding="utf-8")
+        self.add_code()
+        result = update_docs(str(self.project), offline=True, work_dir=self.work)
+        self.assertIn("data/README.md", result["kept"])
+        self.assertIn("PROJECT_WORKFLOW.md", result["kept"])
+        self.assertIn("Source: the 2025 survey.", data.read_text(encoding="utf-8"))
+
+    def test_your_own_new_readme_is_never_replaced(self):
+        (self.project / "README.original.md").write_text("# the first one\n", encoding="utf-8")
+        mine = "# My own README, written after the restructure\n"
+        (self.project / "README.md").write_text(mine, encoding="utf-8")
+        result = update_docs(str(self.project), offline=True, work_dir=self.work)
+        self.assertEqual((self.project / "README.md").read_text(encoding="utf-8"), mine)
+        self.assertEqual((self.project / "README.original.md").read_text(encoding="utf-8"), "# the first one\n")
+        self.assertIn("README.md", result["kept"])
+
+    def test_unedited_docs_with_windows_line_endings_still_refresh(self):
+        readme = self.project / "README.md"
+        readme.write_bytes(readme.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))  # git autocrlf
+        self.add_code()
+        result = update_docs(str(self.project), offline=True, work_dir=self.work)
+        self.assertNotIn("README.md", result["kept"])
+        self.assertIn("docs/reference/shop.md", result["updated"])
 
 
 if __name__ == "__main__":

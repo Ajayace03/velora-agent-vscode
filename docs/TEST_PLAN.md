@@ -13,7 +13,7 @@ before release · **P2** should pass · **P3** nice to have
 
 | Suite | Tests | Runs on | How to run |
 |---|---|---|---|
-| Core (`core/tests`, 26 files) | 266 | Python 3.12, 3.13 (3.14 earlier) | `python -m unittest discover -s tests` in `core/` |
+| Core (`core/tests`, 27 files) | 303 (3 of them opt-in stress tests: VELORA_STRESS=1) | Python 3.12, 3.13 (3.14 earlier) | `python -m unittest discover -s tests` in `core/` |
 | Extension (`extension/src/test`) | 26 (8 need `VELORA_TEST_PYTHON`) | VS Code stable and 1.85 | `npx vscode-test` in `extension/` |
 | Evaluation (`velora eval`) | 15 corpus projects + 700-file synthetic | offline only so far | `velora eval --corpus ../corpus --model offline` |
 | Manual checklist | 18 rows | not run yet | [RELEASE.md](RELEASE.md) |
@@ -23,8 +23,10 @@ before release · **P2** should pass · **P3** nice to have
 | ID | Finding | Status |
 |---|---|---|
 | **F1** | Rewritten files changed line endings: on Windows a file with LF endings was written back with CRLF; on Linux and macOS a CRLF file became LF, so git showed the whole file as changed. A UTF-8 byte-order mark was dropped, and a file with one counted as rewritten even when nothing changed. | **Fixed** (27 Nov): user files are read and written as exact bytes in the rewrite, repair and sync steps. ✅ test_line_endings (7 tests, incl. a git-mode commit) |
-| **F2** | Git mode commits with the user's git config, so the project's own `pre-commit` hooks run, and `commit.gpgsign` may ask for a passphrase. A failing hook makes the run fail (it rolls back); a passphrase prompt could hang with no terminal. | To check: D-14, D-15. Decide: keep hooks (and say so) or commit with `--no-verify` |
-| **F3** | Update Docs refreshes any file that carries Velora's mark, even if you edited it since the last run. The old version is backed up and Undo restores it, but your edits disappear from the working copy. | Decide: refresh anyway, or skip edited files (needs a record of what Velora wrote). Test I-09 |
+| **F2** | Git mode commits with the user's git config, so the project's own `pre-commit` hooks run, and `commit.gpgsign` may ask for a passphrase. | **Decided** (27 Nov): hooks keep running; a rejecting hook rolls the run back with a message naming the hook and quoting it; a commit still waiting after 120 s (a passphrase prompt nobody sees) is stopped and rolled back. ✅ D-14, D-15 |
+| **F3** | Update Docs refreshed any file that carried Velora's mark, even after you edited it. Also: a README you wrote after the restructure was overwritten when `README.original.md` already existed. | **Decided and fixed** (27 Nov): every doc Velora refreshes ends with a fingerprint of its own text (an invisible HTML comment); an edited doc is kept and listed. A README not written by Velora is never replaced. ✅ I-09 |
+| **F6** | The stress test (A-11) hung for over 20 minutes: one 20 MB generated module made the docs check quadratic (one search of the reference per name), was parsed by the rewrite although it had no imports, and was parsed and walked about 9 times per run (peak 3.4 GB). | **Fixed** (27 Nov): linear docs check; files with nothing to rewrite are not parsed; big files parsed once per run; modules over 1 MB (generated code) are read from their import lines and top-level definitions only and left out of the API reference. 20 MB module: over 20 min → 2 s, 88 MB. ✅ StressTests, PerformanceGuardTests |
+| **F5** | Automating the P2 cases (27 Nov) found and fixed: undoing an older run deleted a newer run's output (two copy runs share `structured_project/`); two runs at once on the same project collided and both failed; files inside a nested git repository (vendored code) were moved out of it; `%run x.py` and `!python x.py` in notebooks were not updated; a damaged plan file gave a raw JSON error; a failed phase said only "see the output above". Decided: an in-place sync can't be undone over later edits (Undo names the files). | **Fixed**, each with a test |
 | **F4** | Automating the P1 cases (27 Nov) found and fixed: links and Windows junctions were followed out of the project (in git mode Velora would have moved files out of the linked folder); case-only renames (`Utils.py` → `utils.py`) were silently dropped; files with a PEP 263 coding comment (e.g. Latin-1) were left unrewritten so their imports broke silently; `__import__('x')` was not rewritten and computed imports and `sys.path` changes were not reported; the CLI crashed on a cp1252 console; an empty project failed with "Planning failed"; a missing project folder was reported as a discovery failure. | **Fixed**, each with a test |
 
 ---
@@ -33,7 +35,7 @@ before release · **P2** should pass · **P3** nice to have
 
 | Dimension | Values | Priority |
 |---|---|---|
-| OS | Windows 11 (incl. OneDrive folder, path with spaces), Ubuntu 24.04, macOS 15 (Apple silicon) | P1: all three |
+| OS | Windows 11 (incl. a path with spaces), Ubuntu 24.04, macOS 15 (Apple silicon) | P1: all three |
 | Python running Velora | 3.11 (minimum), 3.12, 3.13, 3.14 | P1: 3.11 and 3.13; P2: the rest |
 | Python of the user's project | same as above, plus a project needing 3.9 (`.venv` with 3.9) | P2 |
 | Editor | VS Code stable, VS Code 1.85 (minimum), Insiders, Cursor, Windsurf, VSCodium, Antigravity | P1: stable, 1.85, Cursor; P2: others |
@@ -87,7 +89,7 @@ committed reliably). ✅ = covered by `test_edge_cases.py` / `test_git_edges.py`
 | A-08 | `empty`, `syntax_errors`, `namespace_pkgs`, `already_clean` | Clear message or a plan that moves nothing; no crash | ✅ test_edge_cases | P1 |
 | A-09 | `unicode_names`, `case_clash`, `shadowing` | Valid, importable destinations; no two files on the same case-insensitive path; no module named after stdlib in a new place | ✅ test_edge_cases | P1 |
 | A-10 | 700 files offline / with AI | Under 60 s offline; prompt stays small | ✅ test_evaluation, test_ai_planner | P1 |
-| A-11 | 5,000 files, 20 MB source file | Finishes; memory under 1 GB | ➕ stress | P2 |
+| A-11 | 5,000 files, 20 MB source file | Finishes; memory under 1 GB | ✅ test_more_edges (opt-in: VELORA_STRESS=1) | P2 |
 | A-12 | Health score before/after with reasons | Deductions explain every lost point | ✅ test_analysis | P2 |
 | A-13 | Estimate (`velora estimate`) | Matches what is sent within 10% | ✅ test_ai_planner, test_cli | P2 |
 
@@ -110,7 +112,7 @@ committed reliably). ✅ = covered by `test_edge_cases.py` / `test_git_edges.py`
 | C-03 | `structured_project/` exists and is not Velora's | Refused, nothing deleted | ✅ test_pipeline | P1 |
 | C-04 | Failure half-way (exception injected, disk full) | Output folder removed; run marked failed | ✅ test_workflow (exception), test_edge_cases (disk full) | P1 |
 | C-05 | Cancel from the notification mid-apply | Stops; output removed; panel usable | 👤 | P1 |
-| C-06 | `huge_files`, `links`, `locked_readonly` | Big ignored files not copied; symlinks not followed outside the project; clear errors for locked files | ➕ | P2 |
+| C-06 | `huge_files`, `links`, `locked_readonly` | Big ignored files not copied; symlinks not followed outside the project; clear errors for locked files | ✅ test_more_edges (1 GB ignored file), test_edge_cases (links), test_git_edges (locked) | P2 |
 
 ### D. Apply in git-branch mode
 
@@ -121,16 +123,16 @@ committed reliably). ✅ = covered by `test_edge_cases.py` / `test_git_edges.py`
 | D-03 | Failure half-way | Back on the original branch; Velora's branch deleted; tree clean | ✅ test_workflow | P1 |
 | D-04 | Process killed mid-run (close VS Code) | Next undo recovers the branch and the original state | ✅ test_workflow (interrupted run) · 👤 real kill | P1 |
 | D-05 | Undo after the branch was merged | Refused with "revert it there" | ✅ test_workflow | P1 |
-| D-06 | Detached HEAD, repo with no commits | Refused with the reason | ➕ | P2 |
+| D-06 | Detached HEAD, repo with no commits | Refused with the reason | ✅ test_more_edges | P2 |
 | D-07 | `monorepo` (project is a subfolder) | Only the subfolder changes; status check limited to it | ✅ test_git_edges | P1 |
-| D-08 | Branch name already exists | New unique name or a clear error | ➕ | P2 |
-| D-09 | LFS-tracked data, submodule inside the project | LFS pointers move intact; submodule left alone | ➕ 👤 | P3 |
+| D-08 | Branch name already exists | New unique name or a clear error | ✅ test_more_edges | P2 |
+| D-09 | LFS-tracked data, submodule inside the project | LFS pointers move intact; submodule left alone | ✅ test_more_edges (nested repository left alone) · 👤 LFS | P3 |
 | D-10 | Line endings in the git-mode commit (F1); also with `core.autocrlf=true` on Windows | Only rewritten lines change | ✅ test_line_endings, test_git_edges (autocrlf true) | P1 |
 | D-11 | Case-only rename (`Utils.py` → `utils.py`) on Windows/macOS | Rename recorded, file not lost | ✅ test_git_edges | P1 |
 | D-12 | File open and unsaved in the editor during apply | Editor shows the move; no data loss | 👤 | P2 |
 | D-13 | Runtime checks (tests, import smoke) in git mode | The commit contains no files they wrote | ✅ test_verify | P1 |
 | D-14 | Repo with a failing `pre-commit` hook | Run rolls back with a message naming the hook (F2) | ✅ test_git_edges (current behaviour: hooks run; a failing hook rolls back with its message) | P1 |
-| D-15 | `commit.gpgsign=true` without an agent | Doesn't hang: times out or explains (F2) | ➕ 👤 | P2 |
+| D-15 | `commit.gpgsign=true` without an agent | Doesn't hang: times out or explains (F2) | ✅ test_more_edges (a signer that never answers is stopped after the timeout) | P2 |
 
 ### E. Rewriting imports, paths, notebooks, configs
 
@@ -142,8 +144,8 @@ committed reliably). ✅ = covered by `test_edge_cases.py` / `test_git_edges.py`
 | E-04 | `setup.py`/`pyproject` entry points, `python -m` in configs and CI | Rewritten | ✅ test_rewrite | P1 |
 | E-05 | `dynamic_imports`, `star_and_type`, `deep_relative` | Static ones rewritten; dynamic ones reported in the result, not silently broken | ✅ test_edge_cases | P1 |
 | E-06 | `encodings`: Latin-1, BOM, CRLF, mixed | Line endings and BOM preserved (F1); a non-UTF-8 file left unchanged with a warning | ✅ test_line_endings, test_edge_cases (Latin-1 declared, undecodable) | P1 |
-| E-07 | Notebook with broken JSON, outputs, magics (`%run`, `!python x.py`) | Bad cells skipped; `%run` paths rewritten or reported | ✅ partial test_rewrite · ➕ magics | P2 |
-| E-08 | Comments and docstrings mentioning module names | Left alone (no false rewrites) | ➕ | P2 |
+| E-07 | Notebook with broken JSON, outputs, magics (`%run`, `!python x.py`) | Bad cells skipped; `%run` paths rewritten or reported | ✅ test_rewrite, test_more_edges (`%run` and `!python` paths follow the move) | P2 |
+| E-08 | Comments and docstrings mentioning module names | Left alone (no false rewrites) | ✅ test_more_edges | P2 |
 
 ### F. Verify and repair
 
@@ -156,8 +158,8 @@ committed reliably). ✅ = covered by `test_edge_cases.py` / `test_git_edges.py`
 | F-05 | Repair makes things worse | Repairs undone, noted | ✅ test_verify | P1 |
 | F-06 | `existing_errors` (problems before the restructure) | Not counted as new | ✅ test_corpus | P1 |
 | F-07 | Project tests that need a database or network | Reported as failing before and after → not new | 👤 | P2 |
-| F-08 | Tests that write files or change the working directory | Only the scratch copy changes | ✅ test_security · ➕ more | P2 |
-| F-09 | Verify again after the user edits the result; after switching branch | Re-checks; asks to switch to the branch | ✅ test_rpc · ➕ branch case | P2 |
+| F-08 | Tests that write files or change the working directory | Only the scratch copy changes | ✅ test_security, test_release_checks, test_more_edges | P2 |
+| F-09 | Verify again after the user edits the result; after switching branch | Re-checks; asks to switch to the branch | ✅ test_rpc, test_more_edges | P2 |
 | F-10 | Real-model repair choice (Gemini, Copilot) | Picks a candidate; tokens small | 👤 | P2 |
 
 ### G. Generated project files
@@ -180,7 +182,7 @@ committed reliably). ✅ = covered by `test_edge_cases.py` / `test_git_edges.py`
 | H-04 | Deep docs: invented names removed; offline skips | Passes | ✅ test_deepdocs (fake model) · 👤 Gemini and Copilot | P1 |
 | H-05 | Docs check: wrong commands, broken links, missing names are warnings | Passes | ✅ test_docscheck | P1 |
 | H-06 | AI prose quality on 5 real projects | Accurate, no invented features (review by hand) | 👤 | P2 |
-| H-07 | Docs for `unicode_names`, a project with 300 modules | Readable; reference split sensibly | ➕ | P3 |
+| H-07 | Docs for `unicode_names`, a project with 300 modules | Readable; reference split sensibly | ✅ test_more_edges | P3 |
 
 ### I. Update Docs (`velora docs`)
 
@@ -192,10 +194,10 @@ committed reliably). ✅ = covered by `test_edge_cases.py` / `test_git_edges.py`
 | I-04 | Undo; undo after editing a doc | Restored; edited file left alone | ✅ test_docs_update | P1 |
 | I-05 | With Gemini / Copilot / host-agent prose | One call / zero Velora tokens with host prose | ✅ test_docs_update, test_mcp · 👤 real models | P1 |
 | I-06 | On the copy-mode result; on the original project; on a project Velora never touched | Folder picker offers both; works on all three | ✅ test_rpc · 👤 picker | P1 |
-| I-07 | Hand-written page inside `docs/reference/` | Whole reference folder kept (by design) | ➕ | P2 |
-| I-08 | Deep depth via update | `docs/ARCHITECTURE.md` written and fact-checked | ➕ | P2 |
+| I-07 | Hand-written page inside `docs/reference/` | Whole reference folder kept (by design) | ✅ test_more_edges | P2 |
+| I-08 | Deep depth via update | `docs/ARCHITECTURE.md` written and fact-checked | ✅ test_more_edges | P2 |
 | I-09 | You edited Velora's README, then update | Decide the behaviour (**F3**) and test it | ✅ test_release_checks (current behaviour: refreshed, Undo restores your edit) | P1 |
-| I-10 | Folder with no Python files; missing folder | Clear error, nothing written | ✅ test_docs_update · ➕ empty folder | P2 |
+| I-10 | Folder with no Python files; missing folder | Clear error, nothing written | ✅ test_docs_update, test_more_edges | P2 |
 
 ### J. Sync (`velora sync`)
 
@@ -211,10 +213,10 @@ committed reliably). ✅ = covered by `test_edge_cases.py` / `test_git_edges.py`
 | J-08 | New package at the root; new module in an unknown folder; new notebook | Package under `src/`; module placed; notebook to `notebooks/` | ✅ test_sync | P1 |
 | J-09 | A new module that the existing code imports (`from helpers import x` in old code) | The old code's import is rewritten too | ✅ test_sync | P1 |
 | J-10 | A data file the code opens by path | The path in code is rewritten | ✅ test_sync | P1 |
-| J-11 | Git-ignored new files; files the user moved by hand since the restructure | Ignored files stay; hand-moved files are not "new" if inside the layout | ➕ | P2 |
-| J-12 | Undo after the user changed a synced file | Decide: keep the user's change or refuse | ➕ | P2 |
-| J-13 | Verification fails after sync | Run kept with warnings; Undo offered | ➕ | P2 |
-| J-14 | Django project (code root empty) | Python files never moved | ➕ | P2 |
+| J-11 | Git-ignored new files; files the user moved by hand since the restructure | Ignored files stay; hand-moved files are not "new" if inside the layout | ✅ test_more_edges | P2 |
+| J-12 | Undo after the user changed a synced file | Decide: keep the user's change or refuse | ✅ test_more_edges (decided: undo refuses and names the changed files) | P2 |
+| J-13 | Verification fails after sync | Run kept with warnings; Undo offered | ✅ test_more_edges | P2 |
+| J-14 | Django project (code root empty) | Python files never moved | ✅ test_more_edges | P2 |
 
 ### K. Undo and history
 
@@ -222,9 +224,9 @@ committed reliably). ✅ = covered by `test_edge_cases.py` / `test_git_edges.py`
 |---|---|---|---|---|
 | K-01 | Undo each run type: copy, git, docs, sync (git and in place) | Exact previous state | ✅ test_workflow, test_docs_update, test_sync | P1 |
 | K-02 | Several runs, undo repeatedly | Undoes newest first; history statuses correct | ✅ test_rpc, test_sync (git → sync → docs, undone newest first) | P1 |
-| K-03 | Undo by run ID out of order | Allowed only when safe, else a clear refusal | ➕ | P2 |
-| K-04 | `runs.json` corrupt or missing | History empty, no crash | ✅ partial (pipeline) · ➕ | P2 |
-| K-05 | Work folder deleted (temp cleaned) | Undo explains it can't; copy output still removable by hand | ➕ | P3 |
+| K-03 | Undo by run ID out of order | Allowed only when safe, else a clear refusal | ✅ test_more_edges (decided: only the newest run on a folder can be undone) | P2 |
+| K-04 | `runs.json` corrupt or missing | History empty, no crash | ✅ test_more_edges | P2 |
+| K-05 | Work folder deleted (temp cleaned) | Undo explains it can't; copy output still removable by hand | ✅ test_more_edges | P3 |
 
 ### L. Providers and token budget
 
@@ -236,7 +238,7 @@ committed reliably). ✅ = covered by `test_edge_cases.py` / `test_git_edges.py`
 | L-04 | Offline needs no key anywhere | Passes | ✅ test_cli, extension tests | P1 |
 | L-05 | Budget respected per run across steps | Passes | ✅ test_ai_planner, test_verify | P1 |
 | L-06 | `velora eval` with Gemini models | All targets met; default model chosen | 👤 | P1 |
-| L-07 | Network drops mid-call | Falls back or fails cleanly; no half-applied run | ➕ (fake provider raising) | P2 |
+| L-07 | Network drops mid-call | Falls back or fails cleanly; no half-applied run | ✅ test_more_edges, test_edge_cases | P2 |
 
 ### M. MCP server
 
@@ -247,16 +249,16 @@ committed reliably). ✅ = covered by `test_edge_cases.py` / `test_git_edges.py`
 | M-03 | Sync dry run and Update Docs with host prose | Passes | ✅ test_mcp | P1 |
 | M-04 | Official MCP SDK client | Passes | ✅ test_mcp | P1 |
 | M-05 | Copilot agent, Cursor, Claude Code: the 8 tools show and a full run works | Passes | 👤 | P1 |
-| M-06 | Agent sends a relative path, wrong types, a huge mapping | Tool error the agent can fix | ✅ partial · ➕ | P2 |
-| M-07 | Two tool calls at once on the same project | Second refused or queued; no corruption | ➕ | P2 |
+| M-06 | Agent sends a relative path, wrong types, a huge mapping | Tool error the agent can fix | ✅ test_more_edges | P2 |
+| M-07 | Two tool calls at once on the same project | Second refused or queued; no corruption | ✅ test_more_edges (decided: a lock per project; the second call is refused) | P2 |
 
 ### N. Command line
 
 | ID | Case | Expected | Status | P |
 |---|---|---|---|---|
-| N-01 | Every command's `--help`; `version` | Passes | ✅ test_cli (help/version) · ➕ each command | P2 |
+| N-01 | Every command's `--help`; `version` | Passes | ✅ test_more_edges (every command) | P2 |
 | N-02 | Exit codes: 0, 1, 2–5 (verify failed = 5) | Passes | ✅ test_release_checks (0, 1, 2, 3, 4, 5) | P1 |
-| N-03 | `run --mode git`, `apply --mapping-file`, `docs`, `sync --dry-run`, `undo`, `history`, `facts`, `eval` | Passes | ✅ via pipeline tests · ➕ through the CLI itself | P2 |
+| N-03 | `run --mode git`, `apply --mapping-file`, `docs`, `sync --dry-run`, `undo`, `history`, `facts`, `eval` | Passes | ✅ test_more_edges (plan → apply --mapping-file → history → verify → docs → sync → facts → undo) | P2 |
 | N-04 | Non-UTF-8 Windows console (cp1252) | No `UnicodeEncodeError` (seen when testing M8 without `PYTHONIOENCODING`) | ✅ test_release_checks | P1 |
 | N-05 | Used in CI (GitHub Actions): `velora run --offline` then `velora verify` | Works without a terminal; exit code decides the job | 👤 | P2 |
 
@@ -295,25 +297,26 @@ committed reliably). ✅ = covered by `test_edge_cases.py` / `test_git_edges.py`
 
 | Measure | Target | Status |
 |---|---|---|
-| 700-file project, offline, full run | ≤ 60 s (35 s measured) | ✅ test_evaluation |
-| 5,000-file project, offline | ≤ 5 min, ≤ 1 GB memory | ➕ |
+| 700-file project, offline, full run | ≤ 60 s (30 s measured, 27 Nov) | ✅ test_evaluation |
+| 5,000-file project, offline | ≤ 5 min, ≤ 1 GB memory | ✅ opt-in StressTests (131 s) |
+| 20 MB generated module | ≤ 5 min, ≤ 1 GB memory | ✅ opt-in StressTests (2 s, 88 MB) |
 | Tokens per AI run (median) | ≤ 3k (deep docs +1–2.5k) | ✅ fake model · 👤 real |
 | First-run environment setup | ≤ 2 min on broadband | 👤 |
-| Sync on a 700-file project | ≤ 30 s | ➕ |
+| Sync on a 700-file project | ≤ 30 s | ✅ opt-in StressTests (6 s) |
 
 ### R. Robustness and fault injection
 
 | ID | Case | Expected | P |
 |---|---|---|---|
 | R-01 | Kill the core process mid-apply (copy and git) | Next start: undo recovers; no half output left visible. ✅ test_git_edges (process killed mid-run, copy and git; undo restores) | P1 |
-| R-02 | Disk full during copy | Output removed; clear message | P2 |
+| R-02 | Disk full during copy | Output removed; clear message. ✅ test_edge_cases (disk full half-way) | P2 |
 | R-03 | Permission denied on one file | Run fails cleanly or skips with a warning, never half-applied. ✅ test_git_edges | P1 |
 | R-04 | File changes while Velora runs (user saves) | Detected, or the run is safe to undo | P2 |
-| R-05 | Two Velora runs on the same project (two windows) | Second refused | P2 |
-| R-06 | OneDrive syncing the folder during git mode | No "file in use" crash; retry or clear error. ✅ test_git_edges (file held open, Windows); 👤 real OneDrive | P1 (Windows) |
-| R-07 | Very long paths (> 260 characters) on Windows | Works or explains | P2 |
+| R-05 | Two Velora runs on the same project (two windows) | Second refused. ✅ test_more_edges (project lock) | P2 |
+| R-06 | Another program holds a file during git mode (an editor, antivirus, a sync tool) | No crash; the run rolls back with a clear error. ✅ test_git_edges (file held open, Windows) | P1 (Windows) |
+| R-07 | Very long paths (> 260 characters) on Windows | Works or explains. ✅ test_more_edges (Windows: works, or fails with the reason and no output left) | P2 |
 | R-08 | Core crashes with a Python traceback | Extension shows a short message; log has details. ✅ test_edge_cases (one-line RPC error, traceback in the log) | P1 |
-| R-09 | Corrupt plan file in the work folder | "unknown plan" error, no crash | P2 |
+| R-09 | Corrupt plan file in the work folder | "unknown plan" error, no crash. ✅ test_more_edges | P2 |
 | R-10 | Cancel during environment setup | Setup can be resumed next time | P2 |
 | R-11 | Network off during a Gemini run | Friendly error; offline still works. ✅ test_edge_cases (every model call fails: offline plan and template docs) | P1 |
 | R-12 | Line endings and BOM preserved through rewrite, sync, repair | Fixed (F1); ✅ test_line_endings | P1 |
@@ -325,14 +328,14 @@ committed reliably). ✅ = covered by `test_edge_cases.py` / `test_git_edges.py`
 **Every change (automated, ~5 min):**
 
 ```bash
-cd core && python -m unittest discover -s tests              # 266 tests
+cd core && python -m unittest discover -s tests              # 303 tests (3 stress tests run with VELORA_STRESS=1)
 cd extension && VELORA_TEST_PYTHON=<python with core deps> npx vscode-test   # 26 tests
 velora eval --corpus corpus --model offline --out eval-out   # all targets met
 ```
 
 **Before release (in this order):**
 
-1. Decide F2 and F3, with tests (F1 is fixed).
+1. ~~Decide F2 and F3~~ (done 27 Nov; F1 fixed).
 2. ~~Automate the ➕ P1 cases~~ (done 27 Nov: edge-case projects are built by the tests in `test_edge_cases.py`, `test_git_edges.py`, `test_release_checks.py`).
 3. Green CI on Windows, Ubuntu and macOS with Python 3.11 and 3.13.
 4. `velora eval` with Gemini (and Ollama if available); pick the default model.

@@ -3,6 +3,8 @@
 # -----------------------------------------------------------------------------
 # Requires Python 3.11+ (the oldest version still receiving security updates).
 # AI calls live in velora.llm; this module has no model or SDK code.
+import ast
+import functools
 import hashlib
 import io
 import keyword
@@ -142,6 +144,26 @@ def write_source(path: Path, text: str) -> None:
     without newline translation."""
     head = "\n".join(text.split("\n", 2)[:2]).encode("utf-8", "replace")
     Path(path).write_bytes(text.encode(_declared_encoding(head)))
+
+
+# Python files bigger than this are almost always generated (data tables, protobuf output):
+# they are still moved and their imports rewritten, but left out of the API reference.
+GENERATED_MODULE_BYTES = 1_000_000
+
+
+@functools.lru_cache(maxsize=4)
+def _parse_big(source: str):
+    return ast.parse(source)
+
+
+def parse_python(source: str):
+    """ast.parse, remembering the last few big files: one run analyses the project several
+    times, and re-parsing a big module each time dominated the run. Generated modules (over
+    GENERATED_MODULE_BYTES) are not kept: one tree can take gigabytes, and only their
+    summary (analysis.module_facts, cached) is needed again."""
+    if 100_000 < len(source) <= GENERATED_MODULE_BYTES:
+        return _parse_big(source)
+    return ast.parse(source)
 
 
 def newline_of(text: str) -> str:

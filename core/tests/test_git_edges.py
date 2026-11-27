@@ -13,7 +13,7 @@ from unittest import mock
 
 from helpers import SRC, write_files
 
-from velora import llm
+from velora import gitops, llm
 from velora.gitops import GitError
 from velora.pipeline import (
     PipelineError,
@@ -129,6 +129,19 @@ class FailureTests(GitCase):
         with self.assertRaises(GitError) as caught:
             self.apply(root)
         self.assertIn("style check failed", str(caught.exception))       # the hook's own message
+        self.assertIn("pre-commit hook rejected", str(caught.exception))
+        self.assert_rolled_back(root, original)
+
+    def test_commit_stuck_waiting_is_stopped_and_rolled_back(self):
+        root = self.repo(self.base / "stuck", SMALL)
+        hook = root / ".git" / "hooks" / "pre-commit"                    # like a signing prompt nobody answers
+        hook.write_text("#!/bin/sh\nsleep 4\nexit 0\n", newline="\n")
+        hook.chmod(0o755)
+        original = snapshot(root)
+        with mock.patch.object(gitops, "COMMIT_TIMEOUT", 1), self.assertRaises(GitError) as caught:
+            self.apply(root)
+        self.assertIn("did not finish within 1 s", str(caught.exception))
+        time.sleep(4)                                                   # let the hook's shell exit
         self.assert_rolled_back(root, original)
 
     def test_file_that_cannot_be_moved_rolls_back(self):
@@ -148,7 +161,7 @@ class FailureTests(GitCase):
     def test_file_held_open_by_another_program_rolls_back(self):
         root = self.repo(self.base / "locked", SMALL)
         original = snapshot(root)
-        with open(root / "util.py", "rb"):                              # like an editor or OneDrive holding it
+        with open(root / "util.py", "rb"):                              # another program (an editor, antivirus) holding it
             with self.assertRaises(PipelineError):
                 self.apply(root)
         self.assert_rolled_back(root, original)

@@ -16,13 +16,14 @@ import sys
 from pathlib import Path
 
 from velora import llm
-from velora.common import user_code_env
+from velora.common import GENERATED_MODULE_BYTES, parse_python, read_source, user_code_env
 from velora.verify.runtime import copy_tree
 from velora.facts import build_fact_sheet
 from velora.generate.readme import (
     VELORA_FOOTER, ReadmeInputs, fallback_description, fallback_features, facts_for_prompt, render_project_readme,
 )
 from velora.generate import GenerateOptions, GenerationContext, fill_description, generate_project_files
+from velora.generate.templates import EDITED, edited_since_velora, stamp, velora_owned
 from velora.docs_writer import _purposes, mermaid_diagram
 from velora.docs_writer import (
     DOCS_EXPECTED_OUTPUT, DOCS_THINKING, DocsContext, DocsProse, build_context, render_readme,
@@ -73,7 +74,11 @@ class CodeAnalyzer:
     def _analyze_file(self, file_path: Path, rel_path: str) -> dict:
         """Extract functions, classes, imports, docstrings from a file."""
         try:
-            tree = ast.parse(file_path.read_text(encoding='utf-8'))
+            source = read_source(file_path)
+            if len(source) > GENERATED_MODULE_BYTES:    # generated code: nothing to describe
+                print(f"ℹ️ {rel_path} looks generated ({len(source) // 1_000_000} MB); not described in the docs.")
+                return self._empty_metadata()
+            tree = parse_python(source)                 # cached for big files
         except Exception as e:
             print(f"⚠️ Could not parse {rel_path}: {e}")
             return self._empty_metadata()
@@ -287,6 +292,7 @@ class DocumentationAgent:
         self.deep = deep              # velora.docs.depth = "deep": one more call for ARCHITECTURE.md
         self.deep_docs = None         # fact-checked DeepDocs, when the call ran
         self.prose: DocsProse | None = None
+        self.kept: list[str] = []     # Velora docs left alone: written or edited by people
 
     LINKS = (("docs/reference/index.md", "API reference: every module, class and function, plus endpoints, "
                                          "commands and configuration when the project has them"),
@@ -338,7 +344,6 @@ class DocumentationAgent:
         from velora.analysis import analyze_project
         from velora.generate import deepdocs
         from velora.generate.reference import REFERENCE_DIR, render_reference
-        from velora.generate.templates import GENERATED_MARK
         analysis = analyze_project(self.project_root)
         try:
             answer = llm.complete(deepdocs.build_prompt(sheet, analysis, ctx.name), schema=deepdocs.DeepDocs,
@@ -352,17 +357,19 @@ class DocumentationAgent:
         for note in checked.dropped:
             print(f"✂️ Removed (not in the code): {note}")
         target = self.project_root / deepdocs.ARCHITECTURE_DOC
-        if target.exists() and GENERATED_MARK not in target.read_text(encoding="utf-8", errors="replace"):
-            print(f"👉 Kept the existing {deepdocs.ARCHITECTURE_DOC}.")
+        if why := velora_owned(target):
+            print(f"👉 Kept {deepdocs.ARCHITECTURE_DOC} ({why}).")
+            self.kept.append(deepdocs.ARCHITECTURE_DOC)
         else:
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(deepdocs.architecture_page(checked, mermaid_diagram(ctx), ctx.name), encoding="utf-8")
+            target.write_text(stamp(deepdocs.architecture_page(checked, mermaid_diagram(ctx), ctx.name)),
+                              encoding="utf-8", newline="\n")
             print(f"Created: {deepdocs.ARCHITECTURE_DOC} ({len(checked.dropped)} sentence(s) removed by the fact check)")
         reference = self.project_root / REFERENCE_DIR
         pages = sorted(reference.glob("*.md")) if reference.is_dir() else []
-        if checked.module_summaries and pages and all(GENERATED_MARK in p.read_text(encoding="utf-8") for p in pages):
+        if checked.module_summaries and pages and not any(velora_owned(p) for p in pages):
             for name, text in render_reference(sheet, checked.module_summaries).items():
-                (reference / name).write_text(text, encoding="utf-8")
+                (reference / name).write_text(stamp(text), encoding="utf-8", newline="\n")
         improved = deepdocs.improve_package_docstrings(self.project_root, checked.folder_guides)
         if improved:
             print(f"Updated: {improved} package docstring(s) with the folder guides")
@@ -428,23 +435,37 @@ class DocumentationAgent:
         return "\n".join(lines)
 
     def _write_readme(self, content: str):
-        """Write README.md, keeping any existing one as README.original.md."""
+        """Write README.md. A README someone else wrote is kept as README.original.md (or, when
+        that exists already, left as it is); Velora's own README is refreshed unless edited."""
         readme_path = self.project_root / 'README.md'
         backup = self.project_root / 'README.original.md'
-        if readme_path.exists() and not backup.exists() and \
-                VELORA_FOOTER not in readme_path.read_text(encoding='utf-8', errors='replace'):
-            readme_path.replace(backup)
-            print("Kept the project's existing README as README.original.md")
-        readme_path.write_text(content, encoding='utf-8')
+        if readme_path.exists():
+            current = readme_path.read_text(encoding='utf-8', errors='replace')
+            if VELORA_FOOTER not in current:
+                if backup.exists():
+                    print("👉 Kept README.md: it was not written by Velora (README.original.md already exists).")
+                    self.kept.append("README.md")
+                    return
+                readme_path.replace(backup)
+                print("Kept the project's existing README as README.original.md")
+            elif edited_since_velora(current):
+                print(f"👉 Kept README.md: {EDITED}.")
+                self.kept.append("README.md")
+                return
+        readme_path.write_text(stamp(content), encoding='utf-8', newline='\n')
         print("Created: README.md")
 
     def _write_workflow_doc(self, content: str):
         """Write PROJECT_WORKFLOW.md (unless someone else wrote one)."""
         path = self.project_root / 'PROJECT_WORKFLOW.md'
-        if path.exists() and not path.read_text(encoding='utf-8', errors='replace').startswith('# Project Workflow'):
-            print("👉 Kept the existing PROJECT_WORKFLOW.md (not written by Velora).")
-            return
-        path.write_text(content, encoding='utf-8')
+        if path.exists():
+            current = path.read_text(encoding='utf-8', errors='replace')
+            if not current.startswith('# Project Workflow') or edited_since_velora(current):
+                why = EDITED if current.startswith('# Project Workflow') else "not written by Velora"
+                print(f"👉 Kept PROJECT_WORKFLOW.md ({why}).")
+                self.kept.append("PROJECT_WORKFLOW.md")
+                return
+        path.write_text(stamp(content), encoding='utf-8', newline='\n')
         print("Created: PROJECT_WORKFLOW.md")
 
 # -----------------------------------------------------------------------------
@@ -478,7 +499,9 @@ class SmokeTestSuite:
         issues = []
         for py_file in project_python_files(self.project_root):
             try:
-                ast.parse(py_file.read_text(encoding='utf-8'))
+                source = read_source(py_file)
+                if len(source) <= GENERATED_MODULE_BYTES:   # generated code: checked by verification
+                    parse_python(source)
             except (SyntaxError, UnicodeDecodeError) as e:
                 issues.append(f"Cannot parse {py_file.relative_to(self.project_root).as_posix()}: {e}")
         return issues
