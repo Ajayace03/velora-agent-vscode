@@ -68,6 +68,14 @@ def commit_all(project_root: Path, message: str) -> str:
     return git(project_root, "rev-parse", "HEAD")
 
 
+def forget_case_renames(project_root: Path, file_mapping: dict) -> None:
+    """Files whose new path differs only in case (Utils.py -> utils.py): with core.ignorecase
+    (Windows, macOS) `git add -A` keeps the old name, so drop it from the index first."""
+    for src, dst in file_mapping.items():
+        if src != dst and src.lower() == dst.lower():
+            git(project_root, "rm", "--cached", "-q", "--", src, check=False)
+
+
 def discard_changes(project_root: Path) -> None:
     """Throws away uncommitted changes in the project folder (tracked and untracked,
     never ignored files). Only used on Velora's own branch."""

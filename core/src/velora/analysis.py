@@ -12,7 +12,7 @@ from pathlib import Path, PurePosixPath
 
 import networkx as nx
 
-from velora.common import module_names_for_existing
+from velora.common import module_names_for_existing, read_source
 from velora.scan import ASSET_SUFFIXES, DATA_SUFFIXES, MODEL_SUFFIXES, Inventory, scan_project
 
 _FILE_SUFFIXES = DATA_SUFFIXES | MODEL_SUFFIXES | ASSET_SUFFIXES | {".json", ".yaml", ".yml", ".txt", ".ipynb"}
@@ -253,7 +253,7 @@ def analyze_project(root: Path, extra_ignored: Iterable[Path] = (), inventory: I
     modules: dict[str, ModuleFacts] = {}
     for path in python_paths:
         try:
-            source = (root / path).read_text(encoding="utf-8")
+            source = read_source(root / path)
         except (OSError, UnicodeDecodeError) as e:
             modules[path] = ModuleFacts(path=path, parse_error=str(e))
             continue

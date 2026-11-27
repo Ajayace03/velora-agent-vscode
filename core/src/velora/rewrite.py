@@ -20,11 +20,14 @@ import libcst as cst
 from libcst.helpers import get_full_name_for_node
 
 from velora.common import (
-    import_package_parts, module_name_for, module_names_for_existing, newline_of, read_exact, write_exact,
+    import_package_parts, module_name_for, module_names_for_existing, newline_of, read_exact, read_source,
+    write_exact, write_source,
 )
 
 # Calls whose first string argument names a module (or something inside one).
-MODULE_STRING_CALLS = {"patch", "dict", "import_module", "reload", "find_spec"}
+MODULE_STRING_CALLS = {"patch", "dict", "import_module", "reload", "find_spec", "__import__"}
+# Imports by a computed name: they cannot be rewritten, so each one is reported.
+DYNAMIC_IMPORT_CALLS = {"import_module", "__import__"}
 
 # Config files whose text may name moved files or modules.
 CONFIG_FILE_NAMES = {"pyproject.toml", "setup.cfg", "setup.py", "tox.ini", "makefile", "dockerfile",
@@ -157,12 +160,19 @@ class ImportRefactorTransformer(cst.CSTTransformer):
     def leave_Call(self, original_node: cst.Call, updated_node: cst.Call) -> cst.Call:
         name = get_full_name_for_node(updated_node.func) or ""
         last = name.rsplit(".", 1)[-1]
+        if name in ("sys.path.insert", "sys.path.append"):
+            self.warnings.append(f"changes sys.path ({_snippet(updated_node)}); check that the path still "
+                                 "points at the right folder after the move")
+            return updated_node
         if last not in MODULE_STRING_CALLS or (last == "dict" and not name.endswith("patch.dict")):
             return updated_node
         if not updated_node.args or updated_node.args[0].keyword is not None:
             return updated_node
         arg = updated_node.args[0]
         if not isinstance(arg.value, cst.SimpleString):
+            if last in DYNAMIC_IMPORT_CALLS:
+                self.warnings.append(f"imports a module by a computed name ({_snippet(updated_node)}); "
+                                     "Velora cannot rewrite it, so check the module names after the move")
             return updated_node
         try:
             value = arg.value.evaluated_value
@@ -323,6 +333,11 @@ def rewrite_python(source: str, rel_path: str, file_mapping: dict, module_mappin
 _MAGIC = re.compile(r"^(\s*)([%!?].*)$")
 
 
+def _snippet(node: cst.CSTNode, limit: int = 80) -> str:
+    code = " ".join(cst.Module(body=[]).code_for_node(node).split())
+    return code if len(code) <= limit else code[:limit - 1] + "…"
+
+
 def rewrite_notebook(text: str, rel_path: str, file_mapping: dict, module_mapping: dict,
                      data_mapping: dict, report: RewriteReport) -> str | None:
     """Rewrites imports and data paths in a notebook's code cells. None if unchanged."""
@@ -399,14 +414,14 @@ def rewrite_project_copy(copy_root: Path, file_mapping: dict) -> RewriteReport:
             # Files are read and written exactly (read_exact/write_exact): line endings and a
             # byte-order mark stay as they were, so only rewritten lines change.
             if rel.endswith(".py"):
-                source = read_exact(path)
+                source = read_source(path)            # in its declared encoding (PEP 263)
                 new, transformer = rewrite_python(source, rel, file_mapping, module_mapping, data_mapping)
                 if _is_config_file(rel):  # setup.py / noxfile.py: entry-point strings too
                     new = rewrite_config_text(new, moved_paths, module_mapping)
                 report.warnings += [f"{rel}: {w}" for w in transformer.warnings]
                 report.data_paths += [f"{rel}: '{o}' -> '{n}'" for o, n in transformer.data_rewrites]
                 if new != source:
-                    write_exact(path, new)
+                    write_source(path, new)
                     report.python_files.append(rel)
             elif rel.endswith(".ipynb"):
                 text = read_exact(path)

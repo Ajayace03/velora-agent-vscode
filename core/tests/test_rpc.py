@@ -173,10 +173,20 @@ class RpcTests(unittest.TestCase):
 
     def test_pipeline_failure_reports_phase(self):
         self.session.request("initialize")
-        response = self.session.request("run", {"projectPath": str(Path(tempfile.gettempdir()) / "velora-missing-dir"),
-                                                "persona": "Student", "painPoints": "x", "useCases": "y"})
+        missing = self.session.request("run", {"projectPath": str(Path(tempfile.gettempdir()) / "velora-missing-dir"),
+                                               "persona": "Student", "painPoints": "x", "useCases": "y"})
+        self.assertEqual(missing["error"]["code"], -32602)               # bad input, not a phase failure
+        self.assertIn("not found", missing["error"]["message"])
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp) / "proj"
+            write_files(project, {"app.py": "import lib\n", "lib.py": ""})
+            plan = self.session.request("plan", {"projectPath": str(project), "workDir": str(Path(tmp) / "work"),
+                                                 "persona": "Student", "painPoints": "", "useCases": "",
+                                                 "offline": True})["result"]
+            response = self.session.request("apply", {"planId": plan["planId"], "workDir": str(Path(tmp) / "work"),
+                                                      "mode": "git"})          # not a git repository
         self.assertEqual(response["error"]["code"], -32000)
-        self.assertEqual(response["error"]["data"], {"phase": 1, "exitCode": 2})
+        self.assertEqual(response["error"]["data"], {"phase": 2, "exitCode": 3})
 
 
 if __name__ == "__main__":

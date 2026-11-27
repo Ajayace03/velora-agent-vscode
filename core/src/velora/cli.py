@@ -122,8 +122,17 @@ def _add_work_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--work-dir", type=str, help="Velora's work folder (default: derived from the project path).")
 
 
+def _safe_console() -> None:
+    """Progress lines use symbols (✅, 🔍); on a console that cannot show them (Windows
+    cp1252, piped output) they become '?' instead of crashing the run."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure") and (stream.encoding or "").lower().replace("-", "") != "utf8":
+            stream.reconfigure(errors="replace")
+
+
 def main(argv: list[str] | None = None) -> None:
     from velora import __version__
+    _safe_console()
     from velora.common import PERSONAS, add_location_args
 
     parser = argparse.ArgumentParser(prog="velora", description="Velora: restructure, document and verify Python projects.",

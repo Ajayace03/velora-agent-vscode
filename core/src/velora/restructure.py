@@ -7,6 +7,7 @@
 # -----------------------------------------------------------------------------
 import argparse
 import json
+import posixpath
 import re
 import shutil
 import sys
@@ -65,11 +66,14 @@ def validate_file_mapping(file_mapping: dict, discovered_files: list, output_roo
         dst = str(dst).replace("\\", "/").strip()
         if not dst or dst.startswith("/") or re.match(r"^[A-Za-z]:", dst):
             return None
+        rel = posixpath.normpath(dst)          # keeps the case typed (resolve() would use the case on disk)
+        if rel in (".", "..") or rel.startswith("../"):
+            return None
         try:
-            rel = (root / dst).resolve().relative_to(root).as_posix()
+            (root / rel).resolve().relative_to(root)   # and no escape through a link
         except ValueError:
             return None
-        return None if rel == "." else rel
+        return rel
 
     def claim(src, dst):
         if dst.lower() in taken:

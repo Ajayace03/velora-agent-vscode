@@ -7,6 +7,12 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 ## [2.0.0] - Unreleased
 
 ### Fixed
+- Symbolic links and Windows junctions are no longer followed out of the project: their files were planned, copied and, in git mode, moved out of the linked folder
+- A case-only rename in an edited plan (`Utils.py` → `utils.py`) is applied and committed; it was silently ignored (and git on Windows/macOS kept the old name)
+- Python files with a coding comment (`# -*- coding: latin-1 -*-`) are read, checked and rewritten in their declared encoding; they were left unchanged, so their imports broke silently
+- `__import__("module")` follows the move like `importlib.import_module`; imports by a computed name and `sys.path` changes are listed in the result as things to check
+- The CLI no longer crashes on a console that can't show its symbols (Windows cp1252, piped output)
+- An empty project, or one whose files are all git-ignored, gets a clear message; a missing project folder is reported as bad input instead of "discovery failed, check your API key"
 - Rewritten files keep their line endings and byte-order mark: on Windows, files with LF endings were written back with CRLF (and on Linux/macOS CRLF became LF), so git showed every rewritten file as completely changed; a UTF-8 BOM was dropped, and a file with one was rewritten even when nothing in it changed. Applies to the restructure, import repair and sync
 - Module names inside strings follow the move: `mock.patch("module.name")`, `mock.patch.dict(...)`, `importlib.import_module(...)`, `reload` and `find_spec`. Tests that patch by name used to fail after a restructure; verification now also flags such strings when they stop resolving (found by the evaluation harness)
 - Folders and modules are never named after Python keywords: a group of `import_*.py` modules became an `import/` package, which cannot be imported (now `import_/`, PEP 8 style); the plan validator also fixes such names in AI answers and edited plans (found by the evaluation harness)

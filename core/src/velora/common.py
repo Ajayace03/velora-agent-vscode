@@ -4,10 +4,12 @@
 # Requires Python 3.11+ (the oldest version still receiving security updates).
 # AI calls live in velora.llm; this module has no model or SDK code.
 import hashlib
+import io
 import keyword
 import os
 import re
 import tempfile
+import tokenize
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
@@ -117,6 +119,29 @@ def read_exact(path: Path) -> str:
 def write_exact(path: Path, text: str) -> None:
     """Writes text without newline translation (Path.write_text would turn LF into CRLF on Windows)."""
     Path(path).write_bytes(text.encode("utf-8"))
+
+
+def _declared_encoding(head: bytes) -> str:
+    """The source encoding of a Python file (PEP 263 coding comment), utf-8 by default."""
+    try:
+        encoding, _ = tokenize.detect_encoding(io.BytesIO(head).readline)
+    except SyntaxError:          # unknown or conflicting coding comment
+        return "utf-8"
+    return "utf-8" if encoding in ("utf-8", "utf-8-sig") else encoding
+
+
+def read_source(path: Path) -> str:
+    """A Python file's text, decoded with its declared encoding (`# -*- coding: latin-1 -*-`)
+    and otherwise exactly as stored, like read_exact. Pair with write_source."""
+    data = Path(path).read_bytes()
+    return data.decode(_declared_encoding(data[:2048]))
+
+
+def write_source(path: Path, text: str) -> None:
+    """Writes Python source in the encoding its own coding comment declares (utf-8 if none),
+    without newline translation."""
+    head = "\n".join(text.split("\n", 2)[:2]).encode("utf-8", "replace")
+    Path(path).write_bytes(text.encode(_declared_encoding(head)))
 
 
 def newline_of(text: str) -> str:

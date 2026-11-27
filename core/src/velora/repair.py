@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 
 from velora import llm
 from velora.analysis import ImportRef, ProjectAnalysis
-from velora.common import module_name_for, read_exact, write_exact
+from velora.common import module_name_for, read_source, write_source
 from velora.rewrite import rewrite_python
 from velora.verify.model import Finding
 from velora.verify.static import _bases, top_level_names, written_name
@@ -235,17 +235,17 @@ def apply_repairs(root: Path, items: list[RepairItem]) -> tuple[list[RepairItem]
         mapping = {k: v for it in file_items for k, v in it.mapping.items()}
         target = Path(root) / path
         try:
-            source = read_exact(target)          # exact: line endings and BOM are kept
+            source = read_source(target)         # exact: encoding, line endings and BOM are kept
             new_source, _ = rewrite_python(source, path, {}, mapping, {})
         except Exception:  # noqa: BLE001 - leave the file as it is
             continue
         if new_source != source:
             backups[path] = source
-            write_exact(target, new_source)
+            write_source(target, new_source)
             applied += file_items
     return applied, backups
 
 
 def revert(root: Path, backups: dict[str, str]) -> None:
     for path, source in backups.items():
-        write_exact(Path(root) / path, source)
+        write_source(Path(root) / path, source)

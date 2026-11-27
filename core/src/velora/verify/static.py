@@ -10,6 +10,7 @@ import ast
 import warnings
 
 from velora.analysis import ImportRef, ProjectAnalysis
+from velora.common import read_source
 from velora.verify.model import CheckRun, Finding
 
 
@@ -17,7 +18,7 @@ def check_syntax(analysis: ProjectAnalysis) -> CheckRun:
     run = CheckRun("syntax")
     for path in sorted(analysis.modules):
         try:
-            source = (analysis.root / path).read_text(encoding="utf-8")
+            source = read_source(analysis.root / path)
         except (OSError, UnicodeDecodeError) as e:
             run.findings.append(Finding("syntax", "unreadable", path, 0, f"Cannot read {path}: {e}",
                                         symbol=type(e).__name__))
@@ -184,7 +185,7 @@ def check_names(analysis: ProjectAnalysis) -> CheckRun:
     def defined(path: str) -> tuple[set[str], bool]:
         if path not in cache:
             try:
-                cache[path] = top_level_names((analysis.root / path).read_text(encoding="utf-8"))
+                cache[path] = top_level_names(read_source(analysis.root / path))
             except (OSError, UnicodeDecodeError):
                 cache[path] = (set(), True)
         return cache[path]

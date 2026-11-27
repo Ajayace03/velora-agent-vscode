@@ -60,18 +60,19 @@ class SyncCase(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
-    def restructured(self, with_git=True) -> Path:
-        """The ml_pipeline corpus project, restructured (Data Scientist) in git mode."""
+    def restructured(self, with_git=True, new_files: dict | None = None) -> Path:
+        """The ml_pipeline corpus project, restructured (Data Scientist) in git mode, plus new files."""
         root = self.base / "shop"
         shutil.copytree(CORPUS / "ml_pipeline", root)
         git(root, "init", "-q", "-b", "main")
+        git(root, "config", "core.autocrlf", "false")      # the bytes on disk are the bytes in git
         git(root, "add", "-A")
         git(root, "commit", "-q", "-m", "initial")
         options = RunOptions(project_path=str(root), persona="Data Scientist", pain_points="", use_cases="",
                              work_dir=str(self.work), offline=True)
         plan = create_plan(options, quiet)
         apply_plan(self.work, plan["planId"], quiet, mode="git", verify=FAST)
-        write_files(root, NEW_FILES)
+        write_files(root, NEW_FILES if new_files is None else new_files)
         if with_git:
             git(root, "add", "-A")
             git(root, "commit", "-q", "-m", "new files")
@@ -170,6 +171,70 @@ class ApplyTests(SyncCase):
         mapping = json.loads((self.work / "runs" / run["runId"] / "mapping.json").read_text())
         self.assertEqual(mapping["metrics.py"], "src/shop/metrics.py")
         self.assertEqual(plan_sync(root, self.work).placements, {})   # synced files are now known
+
+
+class MoreSyncTests(SyncCase):
+    """Test plan J-08 to J-10 and K-02."""
+
+    def test_new_package_unknown_folder_and_notebook(self):
+        notebook = json.dumps({"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 5})
+        root = self.restructured(new_files={"newpkg/__init__.py": "", "newpkg/core.py": "Y = 1\n",
+                                            "utils/helper.py": "def tidy(x):\n    return x\n",
+                                            "explore.ipynb": notebook})
+        plan = plan_sync(root, self.work)
+        self.assertEqual(plan.placements, {"explore.ipynb": "notebooks/explore.ipynb",
+                                           "newpkg/__init__.py": "src/newpkg/__init__.py",
+                                           "newpkg/core.py": "src/newpkg/core.py",
+                                           "utils/helper.py": "src/shop/helper.py"})
+        result = apply_sync(str(root), quiet, work_dir=str(self.work), verify=FAST)
+        self.assertTrue(result["verification"]["passed"], result["verification"].get("newProblems"))
+        self.assertFalse((root / "newpkg").exists())
+        self.assertFalse((root / "utils").exists())                   # emptied folders are removed
+
+    def test_existing_code_that_imports_a_new_file_is_rewritten(self):
+        root = self.restructured(new_files={"helpers.py": "def tidy(x):\n    return x\n"})
+        predict = root / "scripts" / "predict.py"
+        predict.write_text("from helpers import tidy\n" + predict.read_text(), encoding="utf-8")
+        git(root, "commit", "-qam", "use helpers")
+        result = apply_sync(str(root), quiet, work_dir=str(self.work), verify=FAST)
+        self.assertEqual(result["placements"], {"helpers.py": "src/shop/helpers.py"})
+        self.assertIn("from shop.helpers import tidy", predict.read_text())
+        self.assertIn("scripts/predict.py", result["rewritten"])
+        self.assertTrue(result["verification"]["passed"])
+
+    def test_data_file_opened_by_path_is_rewritten(self):
+        root = self.restructured(new_files={
+            "scores.csv": "a,b\n1,2\n",
+            "src/shop/report.py": "import csv\n\n\ndef rows():\n    with open('scores.csv') as f:\n"
+                                  "        return list(csv.reader(f))\n"})
+        result = apply_sync(str(root), quiet, work_dir=str(self.work), verify=FAST)
+        self.assertEqual(result["placements"], {"scores.csv": "data/raw/scores.csv"})
+        self.assertIn("open('data/raw/scores.csv')", (root / "src/shop/report.py").read_text())
+
+    def test_restructure_sync_and_docs_undo_newest_first(self):
+        from velora.docs_update import update_docs
+        root = self.restructured()
+        restructure_branch = git(root, "rev-parse", "--abbrev-ref", "HEAD")
+        apply_sync(str(root), quiet, work_dir=str(self.work), verify=FAST)
+        sync_tree = snapshot(root)
+        (root / "src/shop/model.py").write_text((root / "src/shop/model.py").read_text() + "\n\ndef score():\n"
+                                                "    return 1\n", encoding="utf-8")
+        git(root, "commit", "-qam", "more code")
+        committed = snapshot(root)
+        update_docs(str(root), offline=True, work_dir=str(self.work))
+        self.assertEqual([r["mode"] for r in list_runs(self.work)], ["git", "sync", "docs"])
+
+        self.assertEqual(undo_run(self.work)["mode"], "docs")
+        self.assertEqual(snapshot(root), committed)
+        git(root, "reset", "-q", "--hard", "HEAD~1")                  # drop the user's own commit
+        self.assertEqual(snapshot(root), sync_tree)
+        self.assertEqual(undo_run(self.work)["mode"], "sync")
+        self.assertEqual(git(root, "rev-parse", "--abbrev-ref", "HEAD"), restructure_branch)
+        self.assertEqual(undo_run(self.work)["mode"], "git")
+        self.assertEqual(git(root, "rev-parse", "--abbrev-ref", "HEAD"), "main")
+        self.assertEqual([r["status"] for r in list_runs(self.work)], ["undone"] * 3)
+        with self.assertRaises(ValueError):
+            undo_run(self.work)                                       # nothing left to undo
 
 
 if __name__ == "__main__":

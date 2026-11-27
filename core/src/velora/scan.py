@@ -121,6 +121,7 @@ def walk(root: Path, extra_ignored: Iterable[Path] = (), respect_gitignore: bool
     """Yields project files, skipping built-in ignored folders, `extra_ignored` folders and,
     unless disabled, anything matched by .gitignore files (paths collected in gitignored_out)."""
     root = Path(root)
+    real_root = root.resolve()
     skip = {Path(p).resolve() for p in extra_ignored}
     gitignore = _GitIgnore()
     for dirpath, dirnames, filenames in os.walk(root):
@@ -131,8 +132,8 @@ def walk(root: Path, extra_ignored: Iterable[Path] = (), respect_gitignore: bool
 
         kept_dirs = []
         for d in sorted(dirnames):
-            if is_ignored_dir(d) or (current / d).resolve() in skip:
-                continue
+            if is_ignored_dir(d) or (current / d).resolve() in skip or _is_link(current / d):
+                continue                    # linked folders and junctions are never followed
             if respect_gitignore and gitignore.ignored(rel_dir / d, is_dir=True):
                 if gitignored_out is not None:
                     gitignored_out.extend((rel_dir / d / f).as_posix().removeprefix("./")
@@ -142,12 +143,36 @@ def walk(root: Path, extra_ignored: Iterable[Path] = (), respect_gitignore: bool
         dirnames[:] = kept_dirs
 
         for filename in sorted(filenames):
+            if _links_outside(current / filename, real_root):
+                continue                    # a link to a file outside the project is not the project's
             rel = rel_dir / filename
             if respect_gitignore and gitignore.ignored(rel, is_dir=False):
                 if gitignored_out is not None:
                     gitignored_out.append(rel.as_posix().removeprefix("./"))
                 continue
             yield current / filename
+
+
+def _is_link(path: Path) -> bool:
+    """A symbolic link or (Windows) a junction: following one could leave the project, or
+    loop, and moving files out of it in git mode would change the folder it points to."""
+    isjunction = getattr(os.path, "isjunction", None)          # Python 3.12+
+    if os.path.islink(path) or (isjunction and isjunction(path)):
+        return True
+    try:                                                        # junctions on Python 3.11
+        return bool(os.stat(path, follow_symlinks=False).st_file_attributes & 0x400)  # REPARSE_POINT
+    except (OSError, AttributeError):
+        return False
+
+
+def _links_outside(path: Path, real_root: Path) -> bool:
+    if not os.path.islink(path):
+        return False
+    try:
+        path.resolve().relative_to(real_root)
+    except (ValueError, OSError):
+        return True
+    return False
 
 
 def _all_files(folder: Path, limit: int = 1000) -> list[str]:

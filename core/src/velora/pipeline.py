@@ -19,7 +19,7 @@ from pydantic import ValidationError
 
 from velora import llm
 from velora.analysis import analyze_project
-from velora.common import PERSONAS, resolve_locations
+from velora.common import PERSONAS, iter_project_files, resolve_locations
 from velora.estimate import estimate_run
 from velora.health import compare, format_report, health_report
 from velora.discovery import execute_phase1
@@ -122,6 +122,11 @@ def create_plan(options: RunOptions, emit: Emit) -> dict:
     """Discovers the project and builds a plan; nothing in the project is changed.
     The plan is saved in the work folder and identified by its planId."""
     project_root, work_dir, output_root = _locations(options)
+    if not project_root.is_dir():
+        raise ValueError(f"project folder not found: {project_root}")
+    if next(iter_project_files(project_root, [work_dir, output_root]), None) is None:
+        raise ValueError(f"{project_root} has no files Velora can restructure (it is empty, or every file is "
+                         "ignored by .gitignore).")
     if not options.offline and not llm.is_configured():
         raise PipelineError(1, EXIT_CODE_PHASE_1_FAILED,
                             "No AI model is configured. Set a Google API key, or run in offline mode.")
@@ -376,6 +381,7 @@ def apply_plan(work_dir: Path, plan_id: str, emit: Emit, file_mapping: dict | No
                 checked = "Verification did not run."
             if verification.get("repairs"):
                 checked += f" Repaired {len(verification['repairs'])} import(s)."
+            gitops.forget_case_renames(project_root, plan["file_mapping"])
             run["commit"] = gitops.commit_all(project_root, (
                 f"Restructure project with Velora ({info['persona']} layout)\n\n"
                 f"{moved} file(s) moved. Rewrote {rewrites.get('pythonFiles', 0)} Python file(s), "
