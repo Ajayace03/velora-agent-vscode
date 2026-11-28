@@ -1,0 +1,24 @@
+# Files left out of the packaged extension (.vsix).
+# The Python core is copied into core/ by scripts/bundle-core.mjs before packaging.
+
+# Python caches
+**/__pycache__/**
+**/*.pyc
+
+# Development dependencies, sources and tooling (only the compiled out/ is needed)
+node_modules/**
+src/**
+scripts/**
+out/test/**
+**/*.map
+tsconfig.json
+eslint.config.mjs
+.vscode/**
+.vscode-test/**
+.vscode-test.mjs
+
+# The README banner is loaded from the repository, not from the package
+images/banner_velora.png
+
+# Packaged files
+*.vsix

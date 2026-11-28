@@ -1,0 +1,20 @@
+name = "Data Scientist"
+summary = "Reproducible layout: data/raw, notebooks/, reusable code in src/, runnable scripts in scripts/, models/."
+
+[layout]
+code_root = "src/{package}"
+group_subpackages = true
+entry_points = "scripts"
+existing_packages = "src"
+
+[folders]
+test = "tests"
+notebook = "notebooks"
+data = "data/raw"
+model_artifact = "models"
+docs = "docs"
+asset = "reports/figures"
+config = "keep"
+ci = "keep"
+root = ""
+other = "keep"

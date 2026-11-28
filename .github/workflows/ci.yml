@@ -1,0 +1,139 @@
+# Velora CI: core tests on every OS and supported Python, extension tests against the
+# newest and the oldest supported VS Code, the offline evaluation, and the packages.
+name: CI
+
+on:
+  push:
+    branches: [main, "velora-*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    name: Core (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.11", "3.12", "3.13", "3.14"]
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install (hash-pinned runtime dependencies + test tools)
+        run: |
+          python -m pip install --upgrade pip
+          pip install --require-hashes -r requirements.lock
+          pip install pytest import-linter "setuptools>=77" pyyaml mcp
+      - name: Test
+        env:
+          PYTHONPATH: src
+          PYTHONIOENCODING: utf-8
+        run: python -m unittest discover -s tests
+
+  extension:
+    name: Extension (${{ matrix.os }}, VS Code ${{ matrix.vscode }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        vscode: [stable, minimum]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        id: python
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: extension/package-lock.json
+      - name: Install the core's dependencies for the real-core tests
+        run: python -m pip install --require-hashes -r core/requirements.lock
+      - name: Install
+        working-directory: extension
+        run: npm ci
+      - name: Compile and lint
+        working-directory: extension
+        run: npm run pretest
+      - name: Test (Linux, virtual display)
+        if: runner.os == 'Linux'
+        working-directory: extension
+        env:
+          VELORA_TEST_PYTHON: ${{ steps.python.outputs.python-path }}
+        run: xvfb-run -a npx vscode-test --label ${{ matrix.vscode }}
+      - name: Test
+        if: runner.os != 'Linux'
+        working-directory: extension
+        env:
+          VELORA_TEST_PYTHON: ${{ steps.python.outputs.python-path }}
+        run: npx vscode-test --label ${{ matrix.vscode }}
+
+  evaluation:
+    name: Offline evaluation (corpus + 700-file repository)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          pip install --require-hashes -r core/requirements.lock
+          pip install pytest
+      - name: Evaluate (fails if a target is missed)
+        env:
+          PYTHONPATH: core/src
+        run: python -m velora eval --corpus corpus --out eval-report
+      - name: Report
+        if: always()
+        run: cat eval-report/report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: eval-report
+          path: eval-report/
+
+  package:
+    name: Packages (.vsix, wheel, sdist)
+    runs-on: ubuntu-latest
+    needs: [core, extension]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: extension/package-lock.json
+      - name: Build the core (wheel + sdist)
+        working-directory: core
+        run: |
+          pip install build
+          python -m build
+      - name: Build the extension (.vsix)
+        working-directory: extension
+        run: |
+          npm ci
+          npm run package
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages
+          path: |
+            core/dist/*
+            extension/*.vsix

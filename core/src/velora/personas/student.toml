@@ -1,0 +1,20 @@
+name = "Student"
+summary = "Simple, flat layout: all code in src/, data/, docs/; no deep nesting."
+
+[layout]
+code_root = "src"
+group_subpackages = false
+entry_points = "code_root"
+existing_packages = "src"
+
+[folders]
+test = "tests"
+notebook = "notebooks"
+data = "data"
+model_artifact = "data/models"
+docs = "docs"
+asset = "assets"
+config = "keep"
+ci = "keep"
+root = ""
+other = "keep"

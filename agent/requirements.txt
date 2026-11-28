@@ -1,5 +1,0 @@
-google-genai
-jsonschema
-libcst
-pipreqs
-pip-chill

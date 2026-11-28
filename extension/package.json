@@ -1,0 +1,431 @@
+{
+  "name": "velora",
+  "displayName": "Velora-Agent",
+  "publisherDisplayName": "Cryptarchs",
+  "description": "An AI agent to automatically restructure and document Python projects.",
+  "version": "2.0.0",
+  "publisher": "cryptarchs",
+  "author": {
+    "name": "Ajay Bharathi A",
+    "url": "https://github.com/Ajayace03"
+  },
+  "license": "MIT",
+  "icon": "images/icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Ajayace03/velora-agent-vscode",
+    "directory": "extension"
+  },
+  "homepage": "https://github.com/Ajayace03/velora-agent-vscode",
+  "bugs": {
+    "url": "https://github.com/Ajayace03/velora-agent-vscode/issues"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "keywords": [
+    "ai",
+    "refactor",
+    "python",
+    "documentation",
+    "google gemini",
+    "restructure",
+    "organize",
+    "agent"
+  ],
+  "categories": [
+    "Other",
+    "Programming Languages",
+    "Machine Learning"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Velora reads, copies and can run the project's Python code."
+    },
+    "virtualWorkspaces": false
+  },
+  "activationEvents": [
+    "onCommand:ai-project-refactorer.start",
+    "onCommand:ai-project-refactorer.setApiKey",
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "velora.start",
+        "title": "Start Project Refactoring",
+        "category": "Velora"
+      },
+      {
+        "command": "velora.setApiKey",
+        "title": "Set Google API Key",
+        "category": "Velora"
+      },
+      {
+        "command": "velora.reviewChanges",
+        "title": "Review Changes from the Last Run",
+        "category": "Velora"
+      },
+      {
+        "command": "velora.verify",
+        "title": "Verify the Last Run Again",
+        "category": "Velora"
+      },
+      {
+        "command": "velora.undo",
+        "title": "Undo Last Run",
+        "category": "Velora"
+      },
+      {
+        "command": "velora.setupMcp",
+        "title": "Set Up MCP Server for AI Agents",
+        "category": "Velora"
+      },
+      {
+        "command": "velora.setOpenAIKey",
+        "title": "Set OpenAI-Compatible API Key",
+        "category": "Velora"
+      },
+      {
+        "command": "velora.updateDocs",
+        "title": "Update Docs from the Code",
+        "category": "Velora"
+      },
+      {
+        "command": "velora.sync",
+        "title": "Place New Files (Sync)",
+        "category": "Velora"
+      },
+      {
+        "command": "velora.openWalkthrough",
+        "title": "Get Started",
+        "category": "Velora"
+      }
+    ],
+    "configuration": {
+      "title": "Velora",
+      "properties": {
+        "velora.provider": {
+          "type": "string",
+          "default": "gemini",
+          "enum": [
+            "gemini",
+            "openaiCompatible",
+            "editor",
+            "offline"
+          ],
+          "enumDescriptions": [
+            "Google Gemini plans the structure and writes the documentation (needs an API key).",
+            "Any OpenAI-compatible server: OpenAI, Ollama, LM Studio, vLLM, OpenRouter... Set velora.openaiCompatible.baseUrl and .model.",
+            "The editor's own models (VS Code with GitHub Copilot or another model provider). Not available in every editor.",
+            "No AI at all: Velora's persona rules and import-graph grouping plan the structure, and documentation comes from templates. Free, private, works without internet."
+          ],
+          "description": "How Velora plans the new structure."
+        },
+        "velora.model": {
+          "type": "string",
+          "default": "gemini-4-hydrogen",
+          "enum": [
+            "gemini-4-hydrogen",
+            "gemini-3.5-flash-lite",
+            "gemini-3.8-flash",
+            "gemini-4-argon",
+            "gemini-4-carbon"
+          ],
+          "enumDescriptions": [
+            "Recommended. Built for everyday coding and agent work. Free tier available.",
+            "Cheapest and fastest. Free tier available.",
+            "Strong Flash model. Free until 31 December 2026, paid after that.",
+            "Paid. Efficient frontier model for complex coding tasks.",
+            "Paid. Strongest reasoning; usually more than Velora needs."
+          ],
+          "markdownDescription": "The Google Gemini model Velora uses. To use a model that is not listed, set `#velora.customModel#`."
+        },
+        "velora.maxTokensPerRun": {
+          "type": "integer",
+          "default": 10000,
+          "minimum": 0,
+          "markdownDescription": "Most AI tokens one run may use (prompt, answer and thinking together). An AI step that would go over the budget is skipped and Velora uses its no-AI result for that step. `0` means no limit. Typical runs use 2,000–5,000 tokens."
+        },
+        "velora.customModel": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "A Gemini model ID to use instead of `#velora.model#` (for example a newly released model). Leave empty to use `#velora.model#`."
+        },
+        "velora.openaiCompatible.baseUrl": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Base URL of the OpenAI-compatible API when `velora.provider` is `openaiCompatible`, e.g. `http://localhost:11434/v1` (Ollama), `http://localhost:1234/v1` (LM Studio) or `https://api.openai.com/v1`. Set a key with **Velora: Set OpenAI-Compatible API Key** if the server needs one."
+        },
+        "velora.openaiCompatible.model": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Model name for the OpenAI-compatible provider, e.g. `qwen3-coder` or `gpt-5-mini`."
+        },
+        "velora.editorModel": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "With `velora.provider` set to `editor`: the model family or ID to use (e.g. `gpt-5-mini`). Empty: the first model the editor offers."
+        },
+        "velora.pythonPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to a Python 3.11+ executable used to create Velora's environment (e.g. C:\\Python312\\python.exe or /usr/bin/python3). Leave empty to detect it automatically."
+        },
+        "velora.runEntryPoints": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "After restructuring, run each of the project's entry points (files with `if __name__ == \"__main__\"`) for up to 10 seconds as a smoke test. **This executes your project's code**, so leave it off unless that is safe."
+        },
+        "velora.verify.typeChecker": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "off"
+          ],
+          "default": "auto",
+          "enumDescriptions": [
+            "Use pyright or basedpyright when one is installed (on PATH or in Velora's environment).",
+            "Do not run a type checker."
+          ],
+          "markdownDescription": "After applying a plan, Velora checks the original project and the result and reports only **new** problems. With `auto`, it also asks pyright/basedpyright about imports that no longer resolve, when one is installed (it reads code, never runs it)."
+        },
+        "velora.verify.runImportSmokeTest": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Also import every module of the original and of the result, and report modules that only fail after the restructure. Runs on a scratch copy, but **it executes your modules' top-level code**, so leave it off unless that is safe."
+        },
+        "velora.verify.runTests": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Also run the project's tests with pytest, before and after, and report tests that only fail after the restructure. Runs on a scratch copy, but **it executes your tests**. Needs pytest in the project's Python."
+        },
+        "velora.verify.projectPython": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Python interpreter with the project's dependencies, used by the import and test checks. Empty: the project's `.venv`, `venv` or `env` folder if there is one, otherwise Velora's own environment (where third-party imports usually fail, before and after alike)."
+        },
+        "velora.generate": {
+          "type": "object",
+          "markdownDescription": "Files Velora generates in the restructured project, from templates (no AI). Files that already exist are never overwritten.",
+          "properties": {
+            "pyproject": {
+              "type": "boolean",
+              "description": "pyproject.toml (PEP 621) with dependencies, ruff and pytest settings; replaces setup.py"
+            },
+            "importContract": {
+              "type": "boolean",
+              "description": "An import-linter layers contract in pyproject.toml, from the current imports between subpackages"
+            },
+            "ci": {
+              "type": "boolean",
+              "description": "A GitHub Actions workflow: lint (errors that break code), import contracts and tests"
+            },
+            "preCommit": {
+              "type": "boolean",
+              "description": "A pre-commit config running ruff"
+            },
+            "envExample": {
+              "type": "boolean",
+              "description": ".env.example listing the environment variables the code reads"
+            },
+            "agentsMd": {
+              "type": "boolean",
+              "description": "AGENTS.md: layout, commands and conventions for contributors and AI assistants"
+            },
+            "testSkeleton": {
+              "type": "boolean",
+              "description": "tests/test_smoke.py checking that every package imports, when the project has no tests"
+            },
+            "migration": {
+              "type": "boolean",
+              "description": "MIGRATION.md: old path -> new path, new import names and new run commands"
+            },
+            "reference": {
+              "type": "boolean",
+              "description": "docs/reference/: every module, class and function with signatures and source links, plus endpoints, commands and configuration when the project has them"
+            },
+            "packageDocstrings": {
+              "type": "boolean",
+              "description": "A docstring in each new __init__.py describing the package: its modules, subpackages and who uses it"
+            },
+            "dataDocs": {
+              "type": "boolean",
+              "description": "A data dictionary (columns, types, empty values, which code uses each file; never the values), a notebook index and a model card skeleton"
+            },
+            "projectDocs": {
+              "type": "boolean",
+              "description": "CHANGELOG.md with the restructure as its first entry, CONTRIBUTING.md with the real setup and check commands, and CITATION.cff for research projects"
+            }
+          },
+          "additionalProperties": false,
+          "default": {
+            "pyproject": true,
+            "importContract": true,
+            "ci": true,
+            "preCommit": true,
+            "envExample": true,
+            "agentsMd": true,
+            "testSkeleton": true,
+            "migration": true,
+            "reference": true,
+            "packageDocstrings": true,
+            "dataDocs": true,
+            "projectDocs": true
+          }
+        },
+        "velora.docs.depth": {
+          "type": "string",
+          "enum": [
+            "standard",
+            "deep"
+          ],
+          "default": "standard",
+          "enumDescriptions": [
+            "Docs from the code plus one short AI call for the description and features.",
+            "Also docs/ARCHITECTURE.md, folder guides and module summaries: one more AI call (about 1-2.5k tokens), fact-checked against the code. Skipped offline."
+          ],
+          "markdownDescription": "How much Velora writes about the project. `deep` adds an architecture overview, folder guides and module summaries; every name they mention is checked against the code and sentences naming things that don't exist are removed."
+        },
+        "velora.defaultMode": {
+          "type": "string",
+          "enum": [
+            "copy",
+            "git"
+          ],
+          "default": "copy",
+          "enumDescriptions": [
+            "Write the restructured project to structured_project/; the original is untouched.",
+            "Restructure in place on a new git branch (one commit; undo deletes the branch). Falls back to copy when the project is not a clean git repository."
+          ],
+          "markdownDescription": "Which apply mode the review panel selects first. You can still change it before applying."
+        },
+        "velora.statusBar": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Show Velora in the status bar: what it is doing, and the last run's result and AI tokens. Click it to open the panel."
+        },
+        "ai-project-refactorer.googleApiKey": {
+          "type": "string",
+          "default": "",
+          "description": "Deprecated: use the \"Velora: Set Google API Key\" command.",
+          "markdownDeprecationMessage": "The key is now kept in VS Code's secure storage. Run **Velora: Set Google API Key**; a key entered here is moved there automatically on the next run."
+        },
+        "ai-project-refactorer.pythonPath": {
+          "type": "string",
+          "default": "",
+          "description": "Deprecated: renamed to velora.pythonPath.",
+          "markdownDeprecationMessage": "Renamed to `#velora.pythonPath#`. Velora moves your value there automatically."
+        },
+        "ai-project-refactorer.model": {
+          "type": "string",
+          "default": "",
+          "description": "Deprecated: renamed to velora.model.",
+          "markdownDeprecationMessage": "Renamed to `#velora.model#`. Velora moves your value there automatically."
+        },
+        "ai-project-refactorer.runEntryPoints": {
+          "type": "boolean",
+          "default": false,
+          "description": "Deprecated: renamed to velora.runEntryPoints.",
+          "markdownDeprecationMessage": "Renamed to `#velora.runEntryPoints#`. Velora moves your value there automatically."
+        }
+      }
+    },
+    "mcpServerDefinitionProviders": [
+      {
+        "id": "velora",
+        "label": "Velora"
+      }
+    ],
+    "walkthroughs": [
+      {
+        "id": "velora.gettingStarted",
+        "title": "Get started with Velora",
+        "description": "Restructure a Python project, check the result, and keep it tidy as it grows.",
+        "steps": [
+          {
+            "id": "provider",
+            "title": "Choose how Velora thinks",
+            "description": "Velora works offline (rules and the import graph, no AI), with Gemini, with any OpenAI-compatible server (Ollama, LM Studio, OpenAI), or with your editor's own models (GitHub Copilot).\n[Choose a provider](command:workbench.action.openSettings?%22velora.provider%22)",
+            "media": {
+              "markdown": "media/walkthrough/provider.md"
+            },
+            "completionEvents": [
+              "onSettingChanged:velora.provider",
+              "onCommand:velora.setApiKey"
+            ]
+          },
+          {
+            "id": "restructure",
+            "title": "Restructure a project",
+            "description": "Pick your role, say what bothers you, and review the plan before anything changes. Apply it as a copy or on a new git branch.\n[Open Velora](command:velora.start)",
+            "media": {
+              "markdown": "media/walkthrough/restructure.md"
+            },
+            "completionEvents": [
+              "onCommand:velora.start"
+            ]
+          },
+          {
+            "id": "review",
+            "title": "Review and verify",
+            "description": "Every run is checked against the original: only new problems count, and broken imports are repaired. Compare rewritten files side by side, or undo the whole run.\n[Review changes](command:velora.reviewChanges)",
+            "media": {
+              "markdown": "media/walkthrough/review.md"
+            },
+            "completionEvents": [
+              "onCommand:velora.reviewChanges",
+              "onCommand:velora.verify"
+            ]
+          },
+          {
+            "id": "keepCurrent",
+            "title": "Keep it current",
+            "description": "As the code changes, update Velora's docs from the code, and let Velora place new files in the layout.\n[Update docs](command:velora.updateDocs)\n[Place new files](command:velora.sync)",
+            "media": {
+              "markdown": "media/walkthrough/keep-current.md"
+            },
+            "completionEvents": [
+              "onCommand:velora.updateDocs",
+              "onCommand:velora.sync"
+            ]
+          },
+          {
+            "id": "agents",
+            "title": "Use Velora from AI agents",
+            "description": "Copilot agent mode, Cursor, Claude Code and other MCP clients can call Velora's tools with their own model: Velora itself uses no tokens.\n[Set up the MCP server](command:velora.setupMcp)",
+            "media": {
+              "markdown": "media/walkthrough/agents.md"
+            },
+            "completionEvents": [
+              "onCommand:velora.setupMcp"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "scripts": {
+    "bundle-core": "node scripts/bundle-core.mjs",
+    "compile": "tsc -p ./ && npm run bundle-core",
+    "watch": "npm run bundle-core && tsc -watch -p ./",
+    "vscode:prepublish": "npm run compile",
+    "pretest": "npm run compile && npm run lint",
+    "lint": "eslint src",
+    "test": "vscode-test",
+    "package": "npx --yes @vscode/vsce@3 package --no-dependencies --baseImagesUrl https://github.com/Ajayace03/velora-agent-vscode/raw/HEAD/extension/ --baseContentUrl https://github.com/Ajayace03/velora-agent-vscode/blob/HEAD/extension/"
+  },
+  "devDependencies": {
+    "@types/mocha": "^10.0.10",
+    "@types/node": "22.x",
+    "@types/vscode": "1.85.0",
+    "@typescript-eslint/eslint-plugin": "^8.39.0",
+    "@typescript-eslint/parser": "^8.39.0",
+    "@vscode/test-cli": "^0.0.15",
+    "@vscode/test-electron": "^3.1.0",
+    "eslint": "^9.32.0",
+    "typescript": "^5.9.2"
+  }
+}

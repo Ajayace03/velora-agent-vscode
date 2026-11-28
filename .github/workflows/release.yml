@@ -1,0 +1,106 @@
+# Velora release: run on a version tag (v2.0.0). Builds once, checks that every version
+# matches the tag, then publishes the same files to the VS Code Marketplace, Open VSX,
+# PyPI and GitHub Releases.
+#
+# One-time setup (see docs/RELEASE.md): a Visual Studio Marketplace trusted publishing
+# policy for publisher "cryptarchs" and a PyPI trusted publisher for "velora-agent" (both:
+# owner Ajayace03, repository velora-agent-vscode, workflow release.yml, environment
+# "release"), the repository secret OVSX_PAT (open-vsx.org token, namespace "cryptarchs"),
+# and a "release" environment with required reviewers.
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: extension/package-lock.json
+      - name: Check that every version matches the tag
+        id: version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          ext=$(node -p "require('./extension/package.json').version")
+          core=$(python -c "import tomllib; print(tomllib.load(open('core/pyproject.toml','rb'))['project']['version'])")
+          pkg=$(python -c "import re; print(re.search(r'__version__ = \"(.+)\"', open('core/src/velora/__init__.py').read())[1])")
+          echo "tag=$tag extension=$ext core=$core package=$pkg"
+          test "$tag" = "$ext" && test "$tag" = "$core" && test "$tag" = "$pkg"
+          grep -q "^## \[$tag\]" extension/CHANGELOG.md || { echo "CHANGELOG.md has no [$tag] section"; exit 1; }
+          echo "version=$tag" >> "$GITHUB_OUTPUT"
+      - name: Test the core
+        working-directory: core
+        env:
+          PYTHONPATH: src
+        run: |
+          pip install --require-hashes -r requirements.lock
+          pip install pytest import-linter "setuptools>=77" pyyaml
+          python -m unittest discover -s tests
+      - name: Build the core (wheel + sdist)
+        working-directory: core
+        run: |
+          pip install build
+          python -m build
+      - name: Build the extension (.vsix)
+        working-directory: extension
+        run: |
+          npm ci
+          npm run package
+      - name: Checksums
+        run: |
+          mkdir dist
+          cp core/dist/* extension/*.vsix dist/
+          cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: dist/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: release          # required reviewers approve before anything is published
+    permissions:
+      contents: write             # GitHub release
+      id-token: write             # trusted publishing to the Marketplace and PyPI (no stored tokens)
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: dist
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: VS Code Marketplace (trusted publishing, no PAT; --oidc needs vsce 4.1+)
+        run: npx --yes @vscode/vsce@4.1.1 publish --oidc --packagePath dist/*.vsix
+      - name: Open VSX (Cursor, Windsurf, Antigravity, VSCodium, ...)
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: npx --yes ovsx@1 publish dist/*.vsix
+      - name: Separate the Python packages
+        run: mkdir pypi && cp dist/*.whl dist/*.tar.gz pypi/
+      - name: PyPI
+        uses: pypa/gh-action-pypi-publish@v1.14.3
+        with:
+          packages-dir: pypi/
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
+            --title "Velora ${{ needs.build.outputs.version }}" \
+            --notes "See [CHANGELOG.md](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/extension/CHANGELOG.md). Install from the VS Code Marketplace, Open VSX or \`pip install velora-agent\`."
