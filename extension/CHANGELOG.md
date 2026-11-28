@@ -4,7 +4,7 @@ All notable changes to the "velora" extension will be documented in this file.
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
-## [2.0.0] - Unreleased
+## [2.0.0] - 2026-11-28
 
 Velora 2.0 is a rewrite: you review a plan before anything changes, every result is verified against your original project, and it works offline, with Gemini, a local model, GitHub Copilot, or from your editor's AI agent over MCP.
 
