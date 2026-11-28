@@ -62,8 +62,10 @@ class CommandTests(TempCase):
 class LinkAndReferenceTests(TempCase):
     def test_links(self):
         doc = (MARK + "[ok](../src/shop/app.py#L3) [anchor](#top) [web](https://example.com) "
-               "[gone](reference/missing.md) [mail](mailto:a@b.c)\n")
-        self.assertEqual(self.problems({"docs/guide.md": doc}), [("broken-link", "reference/missing.md")])
+               "[gone](reference/missing.md) [mail](mailto:a@b.c) "
+               "[f](../moved.py#L3) [g](../moved.py#L7) [h](../moved.py#L12)\n")   # one file, three anchors
+        self.assertEqual(self.problems({"docs/guide.md": doc}),
+                         [("broken-link", "../moved.py"), ("broken-link", "reference/missing.md")])
 
     def test_reference_must_list_every_public_name(self):
         page = MARK + "# shop\n\n### `build()`\n"

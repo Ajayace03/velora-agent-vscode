@@ -172,10 +172,10 @@ def check_docs(root: Path, analysis: ProjectAnalysis) -> CheckRun:
             if problem:
                 run.findings.append(Finding("docs", "wrong-command", rel, 0, f"{rel}: `{command}`: {problem}",
                                             symbol=command, severity=WARNING))
-        for target in dict.fromkeys(_LINK.findall(text)):
-            if target.startswith(("http://", "https://", "mailto:", "#")) or "://" in target:
-                continue
-            path = target.split("#", 1)[0]
+        targets = [t for t in _LINK.findall(text)
+                   if not t.startswith(("http://", "https://", "mailto:", "#")) and "://" not in t]
+        # one finding per file: a reference page links each function (file.py#L3, file.py#L7, ...)
+        for path in dict.fromkeys(t.split("#", 1)[0] for t in targets):
             if path and not (doc.parent / path).resolve().exists():
                 run.findings.append(Finding("docs", "broken-link", rel, 0, f"{rel}: link to `{path}` does not resolve",
                                             symbol=path, severity=WARNING))
