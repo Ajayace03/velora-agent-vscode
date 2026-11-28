@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 import * as fs from 'fs';
 import * as path from 'path';
 import { getApiKey, getOpenAIKey, promptForApiKey, promptForOpenAIKey } from './apiKey';
-import { editorModelsAvailable } from './editorModels';
+import { editorModelCount, editorModelsAvailable, noEditorModelsMessage } from './editorModels';
 import { McpRegistration, setUpMcpServer } from './mcp';
 import {
     ApplyMode, ApplyResult, Outcome, OUTPUT_DIR_NAME, OUTPUT_MARKER, PlanResult, applyPlan, defaultMode,
@@ -272,13 +272,21 @@ async function keyForProvider(context: vscode.ExtensionContext): Promise<string 
     switch (provider()) {
         case 'offline':
             return undefined;
-        case 'editor':
-            if (!editorModelsAvailable()) {
-                vscode.window.showErrorMessage('Velora: this editor does not offer its AI models to extensions. '
-                    + 'Set "Velora: Provider" to gemini, openaiCompatible or offline.');
-                return null;
+        case 'editor': {
+            if (editorModelsAvailable() && (await editorModelCount()) > 0) {
+                return undefined;
             }
-            return undefined;
+            const choice = await vscode.window.showWarningMessage(`Velora: ${noEditorModelsMessage()}`,
+                'Switch to offline', 'Set Up MCP Server');
+            if (choice === 'Switch to offline') {
+                await config.update('provider', 'offline', vscode.ConfigurationTarget.Global);
+                return undefined;          // runs now, offline (no AI, no key)
+            }
+            if (choice === 'Set Up MCP Server') {
+                void vscode.commands.executeCommand('velora.setupMcp');
+            }
+            return null;
+        }
         case 'openaiCompatible':
             if (!(config.get<string>('openaiCompatible.baseUrl') ?? '').trim()
                 || !(config.get<string>('openaiCompatible.model') ?? '').trim()) {

@@ -27,9 +27,34 @@ function lmApi(): LanguageModelApi | undefined {
     return typeof lm?.selectChatModels === 'function' ? lm as LanguageModelApi : undefined;
 }
 
-/** True when this editor offers its language models to extensions. */
+/** True when this editor has the language-model API (it may still offer no models). */
 export function editorModelsAvailable(): boolean {
     return lmApi() !== undefined;
+}
+
+/** How many models the editor offers to extensions right now (0 when none or on error). */
+export async function editorModelCount(): Promise<number> {
+    try {
+        return (await lmApi()?.selectChatModels({}))?.length ?? 0;
+    } catch {
+        return 0;
+    }
+}
+
+/**
+ * Why the "editor" provider has nothing to use. Cursor and Windsurf have the API but keep their
+ * models for their own chat: their AI reaches Velora the other way round, as an agent calling
+ * Velora's MCP tools.
+ */
+export function noEditorModelsMessage(appName: string = vscode.env.appName): string {
+    const app = appName.toLowerCase();
+    if (app.includes('cursor') || app.includes('windsurf')) {
+        return `${appName} doesn't share its AI models with extensions, so the "editor" provider has nothing to use here. `
+            + `To use ${appName}'s AI with Velora, ask its Agent to use Velora's MCP tools (no Velora tokens). `
+            + 'In this panel, set "Velora: Provider" to offline, gemini or openaiCompatible.';
+    }
+    return 'No editor language model is available. Sign in to GitHub Copilot (or another model provider) first, '
+        + 'or set "Velora: Provider" to offline, gemini or openaiCompatible.';
 }
 
 async function pickModel(api: LanguageModelApi, wanted: string): Promise<ChatModel | undefined> {
@@ -63,15 +88,14 @@ export interface EditorCompletion {
 export async function completeWithEditorModel(prompt: string, token: vscode.CancellationToken): Promise<EditorCompletion> {
     const api = lmApi();
     if (!api) {
-        throw new Error('This editor does not offer its AI models to extensions. Set "Velora: Provider" to gemini, '
-            + 'openaiCompatible or offline.');
+        throw new Error(noEditorModelsMessage());
     }
     const wanted = (vscode.workspace.getConfiguration(SECTION).get<string>('editorModel') ?? '').trim();
     const model = await pickModel(api, wanted);
     if (!model) {
         throw new Error(wanted
             ? `No editor model matches "${wanted}" (velora.editorModel). Leave it empty to use the first available model.`
-            : 'No editor language model is available. Sign in to GitHub Copilot (or another model provider) first.');
+            : noEditorModelsMessage());
     }
     const message = (vscode as unknown as { LanguageModelChatMessage: { User(text: string): unknown } })
         .LanguageModelChatMessage.User(prompt);

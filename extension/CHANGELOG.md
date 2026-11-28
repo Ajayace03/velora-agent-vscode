@@ -7,6 +7,7 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 ## [2.0.0] - Unreleased
 
 ### Fixed
+- The `editor` provider checks for models before a run. Cursor and Windsurf don't share their AI models with extensions: Velora now says so (instead of "sign in to GitHub Copilot"), points to using their Agent with Velora's MCP tools, and offers to switch to offline
 - Velora never opens git's editor: with `core.editor` set to an editor such as `code --wait`, a git command that wanted one popped up that editor (VS Code, even when working in Cursor) and waited for it
 - Cursor and Windsurf: **Set Up MCP Server** can add Velora to the editor's own MCP config (`~/.cursor/mcp.json`, `~/.codeium/windsurf/mcp_config.json`), keeping other servers and backing the file up, for editor versions that don't list extension-registered servers; whether Cursor accepted the registration is shown in the output panel
 - Update Docs no longer lists pyproject.toml, CI, pre-commit, the smoke test and MIGRATION.md as "turned off": it says they are not part of Update Docs (a restructure creates them)

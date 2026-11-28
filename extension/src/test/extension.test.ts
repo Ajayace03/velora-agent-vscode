@@ -9,6 +9,7 @@ import {
     parseAgentInput, parseEditedMapping, providerSettings, resolveInside, verifyOptions,
 } from '../agentRunner';
 import { McpRegistration, addToMcpConfig, editorMcpConfigFile, manualConfig, serverCommand } from '../mcp';
+import { noEditorModelsMessage } from '../editorModels';
 import { CoreClient, CoreError } from '../coreClient';
 import { LEGACY_SECTION, SECTION, migrateLegacySettings } from '../settings';
 
@@ -227,6 +228,13 @@ suite('providers and MCP registration', () => {
                 await config.update(key, undefined, vscode.ConfigurationTarget.Global);
             }
         }
+    });
+
+    test('the editor provider explains itself in each editor', () => {
+        assert.match(noEditorModelsMessage('Cursor'), /Cursor doesn't share its AI models.*Agent.*MCP tools/s);
+        assert.match(noEditorModelsMessage('Windsurf'), /Windsurf doesn't share/);
+        assert.doesNotMatch(noEditorModelsMessage('Cursor'), /Copilot/);
+        assert.match(noEditorModelsMessage('Visual Studio Code'), /Sign in to GitHub Copilot/);
     });
 
     test('Cursor and Windsurf MCP config files', () => {
