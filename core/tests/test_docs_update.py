@@ -36,6 +36,25 @@ class DocsUpdateTests(unittest.TestCase):
     def update(self, **kwargs):
         return update_docs(str(self.root), offline=kwargs.pop("offline", True), work_dir=self.work, **kwargs)
 
+    def test_files_that_are_not_docs_are_explained_not_called_turned_off(self):
+        import contextlib
+        import io
+
+        from velora.generate import GenerateOptions, GenerationContext, generate_project_files
+        write_files(self.root, PROJECT)
+        log = io.StringIO()
+        with contextlib.redirect_stdout(log):
+            self.update()
+        for name in ("pyproject.toml", "tests/test_smoke.py", ".github/workflows/ci.yml", ".pre-commit-config.yaml",
+                     "MIGRATION.md"):
+            self.assertIn(f"Skipped: {name} (not part of Update Docs (a restructure creates it))", log.getvalue())
+        self.assertNotIn("turned off", log.getvalue())
+        # A restructure with a file turned off in the settings still says so.
+        results, _ = generate_project_files(self.root, GenerationContext(project_name="shop"),
+                                            GenerateOptions.from_dict({"ci": False}))
+        ci = next(r for r in results if r["path"] == ".github/workflows/ci.yml")
+        self.assertEqual((ci["status"], ci["detail"]), ("skipped", "turned off"))
+
     def test_first_update_writes_docs_and_keeps_the_users_readme(self):
         write_files(self.root, PROJECT | {"README.md": "# My shop\n\nHand written.\n"})
         result = self.update()

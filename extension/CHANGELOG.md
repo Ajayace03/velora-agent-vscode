@@ -7,6 +7,7 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 ## [2.0.0] - Unreleased
 
 ### Fixed
+- Update Docs no longer lists pyproject.toml, CI, pre-commit, the smoke test and MIGRATION.md as "turned off": it says they are not part of Update Docs (a restructure creates them)
 - Big generated Python files no longer stall a run: a 20 MB module took over 20 minutes and 3.4 GB of memory, now 2 seconds and under 100 MB. Modules over 1 MB are read from their imports and top-level definitions (they are still moved, rewritten and checked) and left out of the API reference; files with nothing to rewrite are not parsed; the docs check no longer slows down with the number of names
 - Undoing an older run no longer deletes a newer run's output: only the newest run on a folder can be undone (two copy runs share `structured_project/`)
 - Two Velora runs on the same project at once (two windows, an AI agent) no longer collide: each change takes a lock on the project and the second is refused with a clear message; the lock is released even if Velora is killed

@@ -31,7 +31,9 @@ _WATCHED_NAMES = (".env.example", "__init__.py")
 
 
 def docs_options(deep: bool = False, turned_off: list[str] | None = None) -> GenerateOptions:
-    return GenerateOptions.from_dict({**DOCS_ONLY, **{k: False for k in turned_off or []}, "deepDocs": deep})
+    options = GenerateOptions.from_dict({**DOCS_ONLY, **{k: False for k in turned_off or []}, "deepDocs": deep})
+    options.docs_only = True
+    return options
 
 
 def _watched(root: Path, ignored: list[Path]) -> dict[str, str]:

@@ -41,6 +41,7 @@ class GenerateOptions:
     data_docs: bool = True           # data dictionary, notebook index, model card
     project_docs: bool = True        # CHANGELOG.md, CONTRIBUTING.md, CITATION.cff (research)
     deep_docs: bool = False          # one more AI call: docs/ARCHITECTURE.md, folder guides, module summaries
+    docs_only: bool = False          # Update Docs: build, CI and test files are not its job (set by docs_update)
 
     _KEYS = {"pyproject": "pyproject", "importContract": "import_contract", "ci": "ci", "preCommit": "pre_commit",
              "envExample": "env_example", "agentsMd": "agents_md", "testSkeleton": "test_skeleton",
@@ -153,7 +154,7 @@ def generate_project_files(root: Path, context: GenerationContext,
     packaging = _has_packaging(root)
     contract = False
     if not options.pyproject:
-        _record(results, "pyproject.toml", "skipped", "turned off")
+        _record(results, "pyproject.toml", "skipped", _off(options))
     elif packaging:
         _record(results, "pyproject.toml", "kept" if packaging == "pyproject.toml" else "skipped",
                 "already there" if packaging == "pyproject.toml" else f"the project is packaged with {packaging}")
@@ -165,7 +166,7 @@ def generate_project_files(root: Path, context: GenerationContext,
 
     # Smoke-test skeleton (before CI, which runs pytest when there are tests)
     if not options.test_skeleton:
-        _record(results, "tests/test_smoke.py", "skipped", "turned off")
+        _record(results, "tests/test_smoke.py", "skipped", _off(options))
     elif facts.test_files:
         _record(results, "tests/test_smoke.py", "skipped", "the project has tests")
     elif not (packages := _importable_packages(facts, root)):
@@ -178,7 +179,7 @@ def generate_project_files(root: Path, context: GenerationContext,
 
     # CI workflow
     if not options.ci:
-        _record(results, ".github/workflows/ci.yml", "skipped", "turned off")
+        _record(results, ".github/workflows/ci.yml", "skipped", _off(options))
     elif existing := _workflows(root):
         _record(results, existing[0].relative_to(root).as_posix(), "kept", "the project already has CI")
     else:
@@ -187,7 +188,7 @@ def generate_project_files(root: Path, context: GenerationContext,
 
     # pre-commit
     if not options.pre_commit:
-        _record(results, ".pre-commit-config.yaml", "skipped", "turned off")
+        _record(results, ".pre-commit-config.yaml", "skipped", _off(options))
     elif (root / ".pre-commit-config.yaml").exists():
         _record(results, ".pre-commit-config.yaml", "kept", "already there")
     else:
@@ -208,7 +209,7 @@ def generate_project_files(root: Path, context: GenerationContext,
     moved = any(a != b for a, b in context.file_mapping.items())
     migration = root / "MIGRATION.md"
     if not options.migration:
-        _record(results, "MIGRATION.md", "skipped", "turned off")
+        _record(results, "MIGRATION.md", "skipped", _off(options))
     elif not moved:
         _record(results, "MIGRATION.md", "skipped", "no files moved")
     elif why := templates.velora_owned(migration):
@@ -262,6 +263,14 @@ def generate_project_files(root: Path, context: GenerationContext,
     else:
         _project_docs(root, context, sheet, results)
     return results, facts
+
+
+NOT_IN_UPDATE_DOCS = "not part of Update Docs (a restructure creates it)"
+
+
+def _off(options: GenerateOptions) -> str:
+    """Why a build, CI or test file was not generated: turned off by the user, or Update Docs."""
+    return NOT_IN_UPDATE_DOCS if options.docs_only else "turned off"
 
 
 def _write_generated(root: Path, rel: str, text: str, results: list[dict]) -> None:
