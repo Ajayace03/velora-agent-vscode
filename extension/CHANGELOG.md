@@ -7,6 +7,8 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 ## [2.0.0] - Unreleased
 
 ### Fixed
+- Velora never opens git's editor: with `core.editor` set to an editor such as `code --wait`, a git command that wanted one popped up that editor (VS Code, even when working in Cursor) and waited for it
+- Cursor and Windsurf: **Set Up MCP Server** can add Velora to the editor's own MCP config (`~/.cursor/mcp.json`, `~/.codeium/windsurf/mcp_config.json`), keeping other servers and backing the file up, for editor versions that don't list extension-registered servers; whether Cursor accepted the registration is shown in the output panel
 - Update Docs no longer lists pyproject.toml, CI, pre-commit, the smoke test and MIGRATION.md as "turned off": it says they are not part of Update Docs (a restructure creates them)
 - Big generated Python files no longer stall a run: a 20 MB module took over 20 minutes and 3.4 GB of memory, now 2 seconds and under 100 MB. Modules over 1 MB are read from their imports and top-level definitions (they are still moved, rewritten and checked) and left out of the API reference; files with nothing to rewrite are not parsed; the docs check no longer slows down with the number of names
 - Undoing an older run no longer deletes a newer run's output: only the newest run on a folder can be undone (two copy runs share `structured_project/`)

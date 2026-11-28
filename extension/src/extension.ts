@@ -35,7 +35,7 @@ const LEGACY_COMMANDS: Record<string, string> = {
 
 export function activate(context: vscode.ExtensionContext) {
     outputChannel = vscode.window.createOutputChannel('Velora AI Agent');
-    const mcp = new McpRegistration(context);
+    const mcp = new McpRegistration(context, line => outputChannel.appendLine(line));
     context.subscriptions.push(mcp);
     const commands: Record<string, () => unknown> = {
         'velora.start': () => showPanel(context),

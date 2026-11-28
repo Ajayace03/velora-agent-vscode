@@ -8,7 +8,7 @@ import {
     DocsUpdateResult, GENERATED_KINDS, defaultMode, describeDocsUpdate, describeVerification, generateOptions,
     parseAgentInput, parseEditedMapping, providerSettings, resolveInside, verifyOptions,
 } from '../agentRunner';
-import { McpRegistration, manualConfig, serverCommand } from '../mcp';
+import { McpRegistration, addToMcpConfig, editorMcpConfigFile, manualConfig, serverCommand } from '../mcp';
 import { CoreClient, CoreError } from '../coreClient';
 import { LEGACY_SECTION, SECTION, migrateLegacySettings } from '../settings';
 
@@ -226,6 +226,36 @@ suite('providers and MCP registration', () => {
             for (const key of ['provider', 'openaiCompatible.baseUrl', 'openaiCompatible.model']) {
                 await config.update(key, undefined, vscode.ConfigurationTarget.Global);
             }
+        }
+    });
+
+    test('Cursor and Windsurf MCP config files', () => {
+        const home = path.join(os.tmpdir(), 'home');
+        assert.strictEqual(editorMcpConfigFile('Cursor', home), path.join(home, '.cursor', 'mcp.json'));
+        assert.strictEqual(editorMcpConfigFile('Windsurf', home), path.join(home, '.codeium', 'windsurf', 'mcp_config.json'));
+        assert.strictEqual(editorMcpConfigFile('Visual Studio Code', home), undefined);
+    });
+
+    test('adding Velora to an MCP config keeps other servers and never breaks a file', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'velora-mcp-'));
+        try {
+            const file = path.join(dir, '.cursor', 'mcp.json');
+            const server = { command: 'C:/venv/python.exe', args: ['-m', 'velora', 'mcp'], env: { PYTHONPATH: 'core' } };
+            assert.strictEqual(addToMcpConfig(file, server), 'added');                 // creates the folder and file
+            assert.strictEqual(addToMcpConfig(file, server), 'unchanged');
+            fs.writeFileSync(file, JSON.stringify({ mcpServers: { other: { command: 'node', args: ['x.js'] }, velora: {} },
+                theme: 'dark' }));
+            assert.strictEqual(addToMcpConfig(file, server), 'updated');
+            const config = JSON.parse(fs.readFileSync(file, 'utf8'));
+            assert.deepStrictEqual(config.mcpServers.other, { command: 'node', args: ['x.js'] });   // kept
+            assert.deepStrictEqual(config.mcpServers.velora, server);
+            assert.strictEqual(config.theme, 'dark');
+            assert.ok(fs.existsSync(`${file}.velora-backup`));
+            fs.writeFileSync(file, '{ "mcpServers": { // hand-edited, not JSON');
+            assert.throws(() => addToMcpConfig(file, server), /not valid JSON/);
+            assert.strictEqual(fs.readFileSync(file, 'utf8'), '{ "mcpServers": { // hand-edited, not JSON');
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
         }
     });
 

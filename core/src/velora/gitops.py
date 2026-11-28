@@ -19,12 +19,16 @@ class GitError(RuntimeError):
 # A commit that waits longer than this (e.g. a signing passphrase prompt nobody sees) is stopped.
 COMMIT_TIMEOUT = 120
 
+# Velora never asks git to open an editor: with core.editor set to an editor (e.g. "code --wait"),
+# a command that wanted one would pop up a window and wait for it to close. ":" is git's no-op editor.
+NO_EDITOR = {"GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": ":", "GIT_SEQUENCE_EDITOR": ":", "GIT_MERGE_AUTOEDIT": "no"}
+
 
 def git(project_root: Path, *args: str, check: bool = True, timeout: float | None = None) -> str:
     try:
         result = subprocess.run(["git", "-C", str(project_root), *args], capture_output=True, text=True,
                                 encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=timeout,
-                                env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+                                env={**os.environ, **NO_EDITOR})
     except FileNotFoundError as e:
         raise GitError("git is not installed or not on PATH.") from e
     if check and result.returncode != 0:

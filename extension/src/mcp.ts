@@ -1,4 +1,6 @@
 import * as vscode from 'vscode';
+import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { ensurePythonEnvironment, isPythonEnvironmentReady, venvPythonPath } from './pythonEnv';
 
@@ -6,7 +8,9 @@ import { ensurePythonEnvironment, isPythonEnvironmentReady, venvPythonPath } fro
  * Makes Velora's MCP server (`python -m velora mcp`) available to the editor's AI agent.
  *
  * - VS Code: an MCP server definition provider (`vscode.lm.registerMcpServerDefinitionProvider`).
- * - Cursor: `vscode.cursor.mcp.registerServer`.
+ * - Cursor: `vscode.cursor.mcp.registerServer`; because some Cursor versions don't list
+ *   extension-registered servers, the setup command can also add Velora to ~/.cursor/mcp.json.
+ * - Windsurf: the setup command can add Velora to ~/.codeium/windsurf/mcp_config.json.
  * - Other editors: the setup command shows the mcp.json entry to add by hand.
  *
  * Both APIs are newer than Velora's minimum VS Code version, so they are detected at
@@ -58,6 +62,51 @@ export function serverCommand(context: vscode.ExtensionContext): ServerCommand {
     };
 }
 
+/** The MCP config file of a VS Code-based editor that reads one (by its app name), if known. */
+export function editorMcpConfigFile(appName: string = vscode.env.appName, home: string = os.homedir()): string | undefined {
+    const app = appName.toLowerCase();
+    if (app.includes('cursor')) {
+        return path.join(home, '.cursor', 'mcp.json');
+    }
+    if (app.includes('windsurf')) {
+        return path.join(home, '.codeium', 'windsurf', 'mcp_config.json');
+    }
+    return undefined;
+}
+
+/**
+ * Adds (or updates) Velora's entry under "mcpServers" in an editor's MCP config file, keeping
+ * every other server. An existing file is backed up first. Throws if the file is not valid
+ * JSON, so a hand-edited config is never overwritten.
+ */
+export function addToMcpConfig(file: string, server: ServerCommand): 'added' | 'updated' | 'unchanged' {
+    let config: Record<string, unknown> = {};
+    if (fs.existsSync(file)) {
+        const text = fs.readFileSync(file, 'utf8');
+        try {
+            config = text.trim() ? JSON.parse(text) : {};
+        } catch {
+            throw new Error(`${file} is not valid JSON, so Velora did not change it. Add the "velora" entry by hand.`);
+        }
+        if (typeof config !== 'object' || config === null || Array.isArray(config)) {
+            throw new Error(`${file} does not contain a JSON object, so Velora did not change it.`);
+        }
+    }
+    const servers = (typeof config.mcpServers === 'object' && config.mcpServers !== null
+        ? config.mcpServers : {}) as Record<string, unknown>;
+    const before = JSON.stringify(servers[SERVER_NAME]);
+    if (before === JSON.stringify(server)) {
+        return 'unchanged';
+    }
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    if (fs.existsSync(file)) {
+        fs.copyFileSync(file, `${file}.velora-backup`);
+    }
+    config.mcpServers = { ...servers, [SERVER_NAME]: server };
+    fs.writeFileSync(file, JSON.stringify(config, null, 2) + '\n', 'utf8');
+    return before === undefined ? 'added' : 'updated';
+}
+
 /** The mcp.json entries for editors without a registration API. */
 export function manualConfig(context: vscode.ExtensionContext): string {
     const server = serverCommand(context);
@@ -79,7 +128,7 @@ export class McpRegistration implements vscode.Disposable {
     private readonly disposables: vscode.Disposable[] = [this.changed];
     private cursorRegistered = false;
 
-    constructor(private readonly context: vscode.ExtensionContext) {
+    constructor(private readonly context: vscode.ExtensionContext, private readonly log: (line: string) => void = () => undefined) {
         const api = vscodeMcp();
         if (api) {
             this.disposables.push(api.lm.registerMcpServerDefinitionProvider(MCP_PROVIDER_ID, {
@@ -110,8 +159,13 @@ export class McpRegistration implements vscode.Disposable {
         if (!cursor || this.cursorRegistered || !isPythonEnvironmentReady(this.context)) {
             return;
         }
-        cursor.registerServer({ name: SERVER_NAME, server: serverCommand(this.context) });
-        this.cursorRegistered = true;
+        try {
+            cursor.registerServer({ name: SERVER_NAME, server: serverCommand(this.context) });
+            this.cursorRegistered = true;
+            this.log('>>> MCP: registered the "velora" server with Cursor (Cursor Settings > MCP).');
+        } catch (error) {
+            this.log(`>>> MCP: Cursor did not accept the registration: ${error instanceof Error ? error.message : String(error)}`);
+        }
     }
 
     /** Called after the Python environment was (re)installed. */
@@ -143,6 +197,30 @@ export async function setUpMcpServer(context: vscode.ExtensionContext, output: v
     }
     registration.refresh();
     const support = McpRegistration.support();
+    const configFile = editorMcpConfigFile();
+    if (configFile) {
+        // Cursor and Windsurf: their agent reads its own config file, which always works.
+        const app = vscode.env.appName;
+        const note = support === 'cursor' || support === 'vscode'
+            ? `Velora registered its MCP server with ${app}. If the agent doesn't list "velora" (Settings > MCP), add it to ${app}'s MCP config.`
+            : `${app} reads MCP servers from ${configFile}.`;
+        const choice = await vscode.window.showInformationMessage(note, 'Add to MCP config', 'Show entry');
+        if (choice === 'Add to MCP config') {
+            try {
+                const outcome = addToMcpConfig(configFile, serverCommand(context));
+                output.appendLine(`>>> MCP: ${outcome} "velora" in ${configFile}`);
+                vscode.window.showInformationMessage(outcome === 'unchanged'
+                    ? `Velora is already in ${configFile}.`
+                    : `Added Velora to ${configFile}. Turn "velora" on in ${app}'s MCP settings if it is off, or restart ${app}.`);
+            } catch (error) {
+                vscode.window.showErrorMessage(`Velora: ${error instanceof Error ? error.message : String(error)}`);
+            }
+        } else if (choice === 'Show entry') {
+            const document = await vscode.workspace.openTextDocument({ language: 'jsonc', content: manualConfig(context) });
+            await vscode.window.showTextDocument(document);
+        }
+        return;
+    }
     if (support !== 'manual') {
         vscode.window.showInformationMessage(
             'Velora\'s MCP server is available to your editor\'s agent as "velora". Ask the agent to restructure '

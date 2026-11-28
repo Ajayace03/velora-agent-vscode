@@ -75,6 +75,27 @@ class GitCase(unittest.TestCase):
         return apply_plan(self.work, plan["planId"], quiet, file_mapping=mapping, mode="git", verify=FAST)
 
 
+class EditorTests(GitCase):
+    """git's core.editor (e.g. "code --wait") must never open from Velora: it would pop up a window
+    and make the run wait for it to close."""
+
+    def test_velora_never_opens_the_git_editor(self):
+        root = self.repo(self.base / "editor", SMALL)
+        marker = self.base / "editor-was-opened.txt"
+        editor = self.base / "fake-editor.sh"
+        editor.write_text(f"#!/bin/sh\necho opened > '{marker.as_posix()}'\nexit 1\n", newline="\n")
+        editor.chmod(0o755)
+        git(root, "config", "core.editor", editor.as_posix())
+        with mock.patch.dict(os.environ):
+            os.environ.pop("GIT_EDITOR", None)                          # as in a normal editor session
+            with self.assertRaises(GitError):                           # a commit without -m wants an editor
+                gitops.git(root, "commit", "--allow-empty")
+            result = self.apply(root)                                    # and a whole git-mode run
+            undo_run(self.work)
+        self.assertFalse(marker.exists(), "Velora opened the git editor")
+        self.assertTrue(result["commit"])
+
+
 class RepositoryShapeTests(GitCase):
     def test_monorepo_subfolder_changes_only_the_subfolder(self):
         mono = self.repo(self.base / "mono", {"README.md": "x\n", "web/app.js": "1\n",
