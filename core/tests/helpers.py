@@ -59,3 +59,18 @@ def write_files(root: Path, files: dict) -> None:
         path = root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
+
+
+def remove_tree(path: Path) -> None:
+    """shutil.rmtree that also removes read-only files (git objects on Windows), on Python 3.11+."""
+    import os
+    import shutil
+    import stat
+
+    def retry(func, target, _info):
+        os.chmod(target, stat.S_IWRITE)
+        func(target)
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=retry)
+    else:
+        shutil.rmtree(path, onerror=retry)

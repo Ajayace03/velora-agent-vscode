@@ -51,7 +51,8 @@ class TempCase(unittest.TestCase):
 class DataDictionaryTests(TempCase):
     def test_columns_types_usage_and_no_values(self):
         text = self.docs(DATA_PROJECT)["data/README.md"]
-        self.assertIn("| [`data/raw/people.csv`](raw/people.csv) | 84 B | 2 | `io.py` | – |", text)
+        size = (self.root / "data/raw/people.csv").stat().st_size   # 81 B with LF endings, 84 B with CRLF
+        self.assertIn(f"| [`data/raw/people.csv`](raw/people.csv) | {size} B | 2 | `io.py` | – |", text)
         self.assertIn("| `id` | integer | 0% |", text)
         self.assertIn("| `name` | text | 50% |", text)
         self.assertIn("| `joined` | date | 0% |", text)

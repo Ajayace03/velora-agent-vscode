@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import functools
 import os
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
 LOCK_NAME = "velora.lock"
+LOCK_WAIT = 5.0      # seconds to wait for the lock before reporting another run
 BUSY_MESSAGE = ("Another Velora run is working on this project right now (another window, an AI agent or a "
                 "terminal). Wait for it to finish, then try again.")
 
@@ -50,11 +52,18 @@ def project_lock(work_dir: Path):
     work_dir = Path(work_dir)
     work_dir.mkdir(parents=True, exist_ok=True)
     handle = open(work_dir / LOCK_NAME, "a+b")
-    try:
-        _lock(handle)
-    except OSError:
-        handle.close()
-        raise ProjectBusy(BUSY_MESSAGE) from None
+    deadline = time.monotonic() + LOCK_WAIT
+    while True:
+        try:
+            _lock(handle)
+            break
+        except OSError:
+            # Windows releases a killed process's lock a moment after it exits; wait briefly
+            # before deciding that another run really holds the project.
+            if time.monotonic() >= deadline:
+                handle.close()
+                raise ProjectBusy(BUSY_MESSAGE) from None
+            time.sleep(0.1)
     try:
         yield
     finally:

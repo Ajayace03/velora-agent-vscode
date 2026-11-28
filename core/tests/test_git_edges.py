@@ -150,7 +150,7 @@ class FailureTests(GitCase):
         real_unlink = Path.unlink
 
         def unlink(path, *args, **kwargs):
-            if path.name == "util.py" and path.parent == root:
+            if path.name == "util.py" and path.parent.resolve() == root.resolve():
                 raise PermissionError(13, "Permission denied", str(path))
             return real_unlink(path, *args, **kwargs)
         with mock.patch.object(Path, "unlink", unlink), self.assertRaises(PipelineError):

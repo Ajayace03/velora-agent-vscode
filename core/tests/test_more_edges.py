@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from helpers import SRC, FakeProvider, smart_responder, write_files
+from helpers import SRC, FakeProvider, remove_tree, smart_responder, write_files
 from test_deepdocs import deep_responder
 
 from velora import gitops, llm, mcp_server
@@ -264,7 +264,7 @@ class SyncTests(Case):
         git(root, "commit", "-q", "-m", "initial")
         self.apply(root, persona, mode="git")
         if not repo:
-            shutil.rmtree(root / ".git", onexc=lambda f, path, e: (os.chmod(path, 0o700), f(path)))
+            remove_tree(root / ".git")
         return root
 
     def test_ignored_and_hand_moved_files_are_not_new(self):
@@ -364,7 +364,7 @@ class HistoryTests(Case):
     def test_a_second_run_on_the_same_project_is_refused(self):
         root = self.project("busy", SMALL)
         plan = self.plan(root)
-        with project_lock(self.work):
+        with mock.patch("velora.runlock.LOCK_WAIT", 0.3), project_lock(self.work):
             with self.assertRaises(ProjectBusy):
                 apply_plan(self.work, plan["planId"], quiet, verify=FAST)
             with self.assertRaises(ProjectBusy):

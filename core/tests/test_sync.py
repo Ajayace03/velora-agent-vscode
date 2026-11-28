@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from helpers import write_files
+from helpers import remove_tree, write_files
 
 from velora import llm
 from velora.pipeline import (
@@ -77,7 +77,7 @@ class SyncCase(unittest.TestCase):
             git(root, "add", "-A")
             git(root, "commit", "-q", "-m", "new files")
         else:
-            shutil.rmtree(root / ".git", onexc=lambda f, path, e: (os.chmod(path, 0o700), f(path)))
+            remove_tree(root / ".git")
         return root
 
 

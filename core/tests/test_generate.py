@@ -2,6 +2,7 @@
 import json
 import os
 import shutil
+import sysconfig
 import subprocess
 import sys
 import tempfile
@@ -23,7 +24,7 @@ from velora.pipeline import RunOptions, apply_plan, create_plan
 CORPUS = Path(__file__).resolve().parents[2] / "corpus"
 PERSONAS = {"flat_scripts": "Student", "data_science": "Data Scientist", "package_app": "Developer",
             "flask_api": "Developer", "django_site": "Developer", "src_cycle": "Developer"}
-SCRIPTS = Path(sys.executable).parent
+SCRIPTS = Path(sysconfig.get_path("scripts"))   # console scripts (not always next to python.exe)
 
 
 def quiet(entry):
@@ -214,8 +215,8 @@ def run_workflow(root: Path) -> list[tuple[str, int, str]]:
         argv = line[5:].replace('"', "").split()
         if argv[0] in ("ruff", "pytest"):
             argv = [sys.executable, "-m", argv[0]] + (["-p", "no:cacheprovider"] if argv[0] == "pytest" else []) + argv[1:]
-        else:
-            argv = [str(SCRIPTS / argv[0])] + argv[1:]
+        else:   # a console script next to the interpreter (lint-imports.exe on Windows)
+            argv = [shutil.which(argv[0], path=str(SCRIPTS)) or shutil.which(argv[0]) or argv[0]] + argv[1:]
         r = subprocess.run(argv, cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
         results.append((line[5:], r.returncode, (r.stdout + r.stderr)[-400:]))
     return results

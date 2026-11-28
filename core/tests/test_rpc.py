@@ -84,7 +84,8 @@ class RpcTests(unittest.TestCase):
             self.assertEqual(result["usage"]["calls"], 1)
             self.assertEqual(result["budget"]["limit"], 10000)
             self.assertLessEqual(result["budget"]["used"], result["budget"]["limit"])
-            self.assertEqual(Path(result["outputPath"]), project / "structured_project")
+            # resolve(): CI temp folders have two spellings (RUNNER~1 on Windows, /private/var on macOS)
+            self.assertEqual(Path(result["outputPath"]).resolve(), (project / "structured_project").resolve())
             app = (project / "structured_project" / "src" / "proj" / "app.py").read_text(encoding="utf-8")
             self.assertIn("from proj.lib import f", app)  # src layout: src/proj/ is the package
 

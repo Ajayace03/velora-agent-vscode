@@ -54,6 +54,9 @@ export class CoreClient implements vscode.Disposable {
         this.child.stdout?.on('data', (data: Buffer) => this.onStdout(data.toString('utf8')));
         this.child.stderr?.on('data', (data: Buffer) => this.onStderr(data.toString('utf8')));
         this.child.on('error', error => this.failAll(new Error(`Could not start the Velora core: ${error.message}`)));
+        // Writing to a core that has just stopped (cancelled, crashed) raises EPIPE on the pipe;
+        // unhandled, that error would take down the extension host. The 'close' handler reports it.
+        this.child.stdin?.on('error', () => { this.exited = true; });
         this.child.on('close', code => {
             this.exited = true;
             if (this.stderrBuffer) {
@@ -80,14 +83,23 @@ export class CoreClient implements vscode.Disposable {
                 resolve: value => { cancellation?.dispose(); resolve(value as T); },
                 reject: reason => { cancellation?.dispose(); reject(reason); },
             });
-            this.child.stdin?.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+            this.send({ jsonrpc: '2.0', id, method, params });
         });
     }
 
     dispose(): void {
         if (!this.exited) {
+            this.exited = true;          // stopping: no more writes, new requests are refused
             killProcessTree(this.child);
         }
+    }
+
+    private send(message: unknown): void {
+        const stdin = this.child.stdin;
+        if (this.exited || !stdin || stdin.destroyed || !stdin.writable) {
+            return;
+        }
+        stdin.write(JSON.stringify(message) + '\n');
     }
 
     private onStdout(text: string): void {
@@ -151,9 +163,7 @@ export class CoreClient implements vscode.Disposable {
             const code = typeof (error as { code?: unknown }).code === 'number' ? (error as { code: number }).code : -32000;
             reply = { jsonrpc: '2.0', id, error: { code, message: error instanceof Error ? error.message : String(error) } };
         }
-        if (!this.exited) {
-            this.child.stdin?.write(JSON.stringify(reply) + '\n');
-        }
+        this.send(reply);
     }
 
     private failAll(error: Error): void {
