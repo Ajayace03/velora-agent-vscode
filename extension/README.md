@@ -9,7 +9,7 @@ Velora plans a better folder structure for your project, shows you the plan, mov
 [![VS Code Marketplace](https://img.shields.io/badge/VS%20Code-Marketplace-0078d4?logo=visualstudiocode)](https://marketplace.visualstudio.com/items?itemName=cryptarchs.velora)
 [![Open VSX](https://img.shields.io/badge/Open%20VSX-Cursor%20%C2%B7%20Windsurf%20%C2%B7%20VSCodium-a60ee5)](https://open-vsx.org/extension/cryptarchs/velora)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776ab?logo=python&logoColor=white)](https://www.python.org/downloads/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://github.com/Ajayace03/velora-agent-vscode/blob/HEAD/LICENSE)
 
 Works in **VS Code**, **Cursor**, **Windsurf**, **Antigravity** and **VSCodium**, on Windows, macOS and Linux. Use it **offline with no API key**, with **Google Gemini**, a local model through **Ollama**, **GitHub Copilot**, or from your editor's **AI agent** over MCP.
 
@@ -396,4 +396,4 @@ Velora is built and maintained by **Ajay Bharathi A** ([@Ajayace03](https://gith
 
 ## License
 
-[MIT](LICENSE)
+[MIT](https://github.com/Ajayace03/velora-agent-vscode/blob/HEAD/LICENSE)

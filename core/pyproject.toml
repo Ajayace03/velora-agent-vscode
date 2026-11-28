@@ -32,6 +32,8 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://github.com/Ajayace03/velora-agent-vscode"
+Repository = "https://github.com/Ajayace03/velora-agent-vscode"
+Documentation = "https://github.com/Ajayace03/velora-agent-vscode/tree/main/core#readme"
 Issues = "https://github.com/Ajayace03/velora-agent-vscode/issues"
 Changelog = "https://github.com/Ajayace03/velora-agent-vscode/blob/main/extension/CHANGELOG.md"
 

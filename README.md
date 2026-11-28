@@ -6,7 +6,8 @@
 
 - 📦 **Users:** see the [extension README](extension/README.md) for features, setup and usage.
 - 🔒 **Security and privacy:** [SECURITY.md](SECURITY.md): what is sent to AI models (never file contents), when your code runs, how secrets are kept.
-- 🚀 **Maintainers:** [docs/RELEASE.md](docs/RELEASE.md): one-time setup, release steps, choosing the default model, the manual checklist.
+- 🚀 **Releasing:** [docs/RELEASE.md](docs/RELEASE.md): one-time setup, release steps, the manual checklist. Test coverage: [docs/TEST_PLAN.md](docs/TEST_PLAN.md).
+- 🐍 **Python package and CLI:** [core/README.md](core/README.md) (`pip install velora-agent`).
 - 🗺️ **Design:** the [Velora 2.0 proposal](docs/VELORA_PLAN.md).
 
 ## Install
@@ -33,7 +34,7 @@ velora/
 │   ├── pyproject.toml
 │   └── requirements.lock   # exact, hash-pinned dependencies used by the extension
 ├── corpus/                 # 15 sample messy projects (projects.toml): tests and `velora eval` restructure them end to end
-├── docs/                   # Proposal, release guide
+├── docs/                   # Release guide, test plan, design proposal and generation plan
 └── .github/workflows/      # ci.yml (OS × Python matrix, both VS Code versions, evaluation), release.yml
 ```
 
@@ -72,6 +73,10 @@ After changing Python dependencies in `core/pyproject.toml`, regenerate the lock
 cd core
 uv pip compile pyproject.toml --universal --python-version 3.11 --generate-hashes -o requirements.lock
 ```
+
+## Owner
+
+Velora is built and maintained by **Ajay Bharathi A** ([@Ajayace03](https://github.com/Ajayace03)), published by **Cryptarchs**. Report bugs and ideas in [Issues](https://github.com/Ajayace03/velora-agent-vscode/issues); report security problems privately as described in [SECURITY.md](SECURITY.md).
 
 ## License
 
