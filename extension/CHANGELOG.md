@@ -6,6 +6,16 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 
 ## [2.0.0] - Unreleased
 
+Velora 2.0 is a rewrite: you review a plan before anything changes, every result is verified against your original project, and it works offline, with Gemini, a local model, GitHub Copilot, or from your editor's AI agent over MCP.
+
+### Upgrading from 1.x
+
+- **Python 3.11 or newer is now required** (1.x accepted 3.8). If Velora says it cannot find a suitable Python, install 3.11+ or point `velora.pythonPath` at it. Velora sets up a fresh private environment on the first run (about a minute).
+- **Your settings move automatically.** `ai-project-refactorer.*` settings become `velora.*`, a Google API key saved in settings moves to the editor's secure storage, and the 1.x command IDs still work.
+- **There is now a review step.** **Velora: Start Project Refactoring** shows the plan first; nothing changes until you click **Apply plan**.
+- **Copy mode works as before** (`structured_project/`). Git-branch mode, verification, Undo, Update Docs and Sync are new.
+- **No API key needed:** set **Velora: Provider** to `offline`, or use your editor's AI agent through MCP.
+
 ### Fixed
 - The `editor` provider checks for models before a run. Cursor and Windsurf don't share their AI models with extensions: Velora now says so (instead of "sign in to GitHub Copilot"), points to using their Agent with Velora's MCP tools, and offers to switch to offline
 - Velora never opens git's editor: with `core.editor` set to an editor such as `code --wait`, a git command that wanted one popped up that editor (VS Code, even when working in Cursor) and waited for it

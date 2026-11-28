@@ -5,6 +5,11 @@
   "description": "An AI agent to automatically restructure and document Python projects.",
   "version": "2.0.0",
   "publisher": "cryptarchs",
+  "author": {
+    "name": "Ajay Bharathi A",
+    "url": "https://github.com/Ajayace03"
+  },
+  "license": "MIT",
   "icon": "images/icon.png",
   "repository": {
     "type": "git",

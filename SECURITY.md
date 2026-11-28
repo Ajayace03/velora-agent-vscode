@@ -6,6 +6,7 @@ Only when an AI provider is used (`velora.provider` = `gemini`, `openaiCompatibl
 
 - **Planning (one call):** the persona, your stated goals (capped at 240 characters), detected frameworks, a count of files already placed per folder, and groups of module **names** with up to six symbol names each. **Never file contents.**
 - **Documentation (one call):** the project name, folder names, entry-point paths, dependency names, and the first line of module docstrings (capped in size). **Never file contents.**
+- **Deep docs (optional, one call, only with `velora.docs.depth` = `deep`):** the facts Velora found in the code (module, class and function names and signatures, endpoints, commands, settings names and first docstring lines), capped in size. **Never file contents.** Every name in the answer is checked against the code.
 - **Repair (rare, one call):** for imports that could not be fixed locally: the file path, line, the import statement, and up to five candidate module names.
 
 Each call has a token budget (`velora.maxTokensPerRun`, default 10,000). Git remote URLs are stripped of credentials and never sent.

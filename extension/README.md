@@ -1,418 +1,399 @@
-# Velora AI Agent
+# Velora for VS Code
 
-<div align="center">
+![Velora](images/banner_velora.png)
 
-![Velora AI Agent](images/banner_velora.png)
+**Turn a messy Python project into a clean, documented one, with proof that nothing broke.**
 
-</div>
-**An intelligent VS Code extension that transforms messy Python projects into well-structured, maintainable codebases using the power of Google Gemini AI.**
+Velora plans a better folder structure for your project, shows you the plan, moves the files, rewrites every import, generates the project files and documentation, and then checks the result against your original code. You review everything before it changes, and every run can be undone.
 
-[![VS Code Marketplace](https://img.shields.io/badge/VS%20Code-Marketplace-blue?logo=visual-studio-code)](https://marketplace.visualstudio.com/items?itemName=cryptarchs.velora)
+[![VS Code Marketplace](https://img.shields.io/badge/VS%20Code-Marketplace-0078d4?logo=visualstudiocode)](https://marketplace.visualstudio.com/items?itemName=cryptarchs.velora)
+[![Open VSX](https://img.shields.io/badge/Open%20VSX-Cursor%20%C2%B7%20Windsurf%20%C2%B7%20VSCodium-a60ee5)](https://open-vsx.org/extension/cryptarchs/velora)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776ab?logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-2.0.0-brightgreen.svg)](CHANGELOG.md)
+
+Works in **VS Code**, **Cursor**, **Windsurf**, **Antigravity** and **VSCodium**, on Windows, macOS and Linux. Use it **offline with no API key**, with **Google Gemini**, a local model through **Ollama**, **GitHub Copilot**, or from your editor's **AI agent** over MCP.
 
 ---
 
-## Table of Contents
+## Contents
 
-- [Overview](#overview)
 - [Features](#features)
-- [How It Works](#how-it-works)
+- [Quick start](#quick-start)
 - [Requirements](#requirements)
-- [Installation](#installation)
-- [Configuration](#configuration)
-- [Use Velora from Your AI Agent (MCP)](#use-velora-from-your-ai-agent-mcp)
-- [Usage Guide](#usage-guide)
-- [What the Agent Does](#what-the-agent-does)
-- [Persona Guide](#persona-guide)
+- [Choose how Velora thinks](#choose-how-velora-thinks)
+- [Using Velora](#using-velora)
+- [Verification and repair](#verification-and-repair)
+- [What Velora generates](#what-velora-generates)
+- [Keeping the project current](#keeping-the-project-current)
+- [Use Velora from an AI agent (MCP)](#use-velora-from-an-ai-agent-mcp)
+- [Layouts by persona](#layouts-by-persona)
+- [Commands](#commands)
+- [Settings](#settings)
+- [Command line](#command-line)
+- [Privacy and security](#privacy-and-security)
 - [Troubleshooting](#troubleshooting)
-- [Roadmap](#roadmap)
-- [Contributing](#contributing)
+- [Known limitations](#known-limitations)
+- [Release notes](#release-notes)
+- [Owner](#owner)
 - [License](#license)
-- [Author](#author)
-
----
-
-## Overview
-
-Velora AI Agent is a VS Code extension designed to automatically analyze, restructure, and document Python projects. Whether you're a developer dealing with legacy code, a data scientist organizing experiment scripts, or a student building a portfolio — Velora does the heavy lifting for you.
-
-It uses **Google Gemini AI** to intelligently propose a clean project structure tailored to your persona, refactors all Python imports to match the new layout (so nothing breaks), and generates professional documentation — all in one click.
 
 ---
 
 ## Features
 
-- **AI-Powered Restructuring** — Gemini AI analyzes your project and proposes an optimal folder structure based on your role and goals.
-- **Intelligent Import Refactoring** — Uses LibCST to rewrite absolute and relative imports between your modules so your code works in the new structure.
-- **Safe by Design** — The AI's plan is checked before anything moves: every file is kept, nothing is written outside the output folder, and your original files are never modified.
-- **Automated Documentation** — Generates a professional `README.md` and `PROJECT_WORKFLOW.md` tailored to your project (an existing README is kept as `README.original.md`).
-- **Project File Generation** — Creates `pyproject.toml`, a GitHub Actions CI workflow, a pre-commit config, `.env.example`, `AGENTS.md` (a guide for contributors and AI assistants), `MIGRATION.md` (old path → new path) and a smoke test, plus `__init__.py` and `.gitignore` where needed. All from templates, no AI; your existing files are never overwritten.
-- **Keeps the Project Current** — **Velora: Update Docs from the Code** rebuilds the README, API reference and data docs as the code changes (docs you wrote are kept), and **Velora: Place New Files (Sync)** moves new files into the layout with their imports rewritten. Both can be undone.
-- **Persona-Driven Approach** — Customized for Developers, Data Scientists, Researchers, and Students.
-- **Real-Time Progress Tracking** — Live output in the VS Code Output Channel so you can monitor every step.
-- **Cancellation Support** — Cancel the agent at any time from the progress notification.
-- **Smoke Testing** — Checks the restructured project's syntax and, if you opt in, runs its entry points.
-- **Requirements Management** — Generates `requirements.txt` from the code's imports (Python files and notebooks), with exact versions from your project's virtual environment when it has one.
-- **Token-Frugal AI** — At most two small AI calls per run, a token budget you control, and an estimate before every run. Velora never sends your file contents.
-- **Secure API Key Storage** — Your Gemini key is kept in VS Code's secure storage, not in `settings.json`.
+**Review before anything changes.** Velora shows the full plan first: every file, where it goes and why. Change any destination or keep a file where it is, then apply.
+
+**Two safe ways to apply.**
+- **Copy mode** writes the result to a new `structured_project/` folder. Your project is not touched.
+- **Git-branch mode** restructures in place on a new branch, as one commit. Git records the moves as renames, so file history is kept.
+
+**Imports that keep working.** Velora rewrites absolute, relative and dotted imports, `mock.patch("…")` and `importlib` strings, data-file paths in code and notebooks, notebook `%run` paths, and entry points in config files. Your files keep their encoding and line endings.
+
+**Proof that nothing broke.** After every run, Velora checks your original project and the result the same way and reports only problems the restructure **introduced**. Broken imports are repaired automatically.
+
+**Project files and documentation from your code.**
+- **Project files:** `pyproject.toml`, a GitHub Actions CI workflow, a pre-commit config, `.env.example`, `AGENTS.md`, `MIGRATION.md` and a smoke test.
+- **Docs:** a README, an API reference, and data, notebook and model docs.
+
+Everything is built from facts found in your code, and your existing files are never overwritten.
+
+**Keeps up as the code changes.** Rebuild the docs from the code at any time, and let Velora place new files into the layout with their imports rewritten.
+
+**Health score.** See your project's structure score before and after (0–100), with the reason for every point lost.
+
+**Undo anything.** Every restructure, sync and docs update can be undone with one command.
+
+**Low token use.** With an AI provider, a run uses a few small calls (typically 2,000–5,000 tokens) within a budget you set, and your file contents are never sent. Offline mode uses no AI at all.
 
 ---
 
-## How It Works
+## Quick start
 
-Velora runs a **3-phase AI agent pipeline**:
+1. **Install Velora** from the Extensions view (`Ctrl+Shift+X` / `Cmd+Shift+X`): search for **Velora**. In Cursor, Windsurf and VSCodium it comes from Open VSX.
+2. **Open your Python project folder** (File → Open Folder) and trust the workspace when asked.
+3. Run **Velora: Start Project Refactoring** from the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`).
+4. Choose your role (Developer, Data Scientist, Researcher or Student), describe what bothers you about the project, and click **Plan the restructure**.
+5. **Review the plan**, choose **Copy** or **Git branch**, and click **Apply plan**.
 
-```
-Phase 1: Discovery & Strategy
-    ↓ Analyzes project files, dependencies, git status, environment
-    ↓ Uses AI to generate an executive summary and strategy
+On the first run, Velora sets up its own Python environment (about a minute, internet needed once); later runs reuse it. No API key is needed if you set **Velora: Provider** to `offline`.
 
-Phase 2: Execution & Refactoring
-    ↓ AI proposes file-to-folder mapping
-    ↓ Refactors Python imports using LibCST
-    ↓ Moves files to the new structure
-    ↓ Generates requirements.txt
-
-Phase 3: Documentation & Verification
-    ↓ AST-based code analysis (classes, functions, entry points)
-    ↓ Generates README.md and PROJECT_WORKFLOW.md via AI
-    ↓ Generates project files (pyproject.toml, CI, pre-commit, .env.example, AGENTS.md, MIGRATION.md)
-    ↓ Runs smoke tests to validate the result
-```
-
-The restructured project is saved in a `structured_project/` folder inside your workspace — **your original files are never modified**. Velora's intermediate files (discovery report, temporary copy) are kept in VS Code's extension storage, not in your project.
+New to Velora? Run **Velora: Get Started** for a short walkthrough.
 
 ---
 
 ## Requirements
 
-| Requirement | Minimum Version |
-|-------------|----------------|
-| **VS Code** | 1.85 or newer |
-| **Python** | 3.11 or newer (3.9 and 3.10 no longer receive security updates) |
-| **Google Gemini API Key** | Free from [Google AI Studio](https://aistudio.google.com/apikey) |
+| | |
+|---|---|
+| **Editor** | VS Code 1.85 or newer, or a VS Code-based editor (Cursor, Windsurf, Antigravity, VSCodium) |
+| **Python** | 3.11 or newer, installed on your computer. Velora creates a private virtual environment for itself; your project's own environment is not changed. |
+| **Git** | Only for git-branch mode |
+| **AI provider** | Optional. See [Choose how Velora thinks](#choose-how-velora-thinks). |
 
-> **Note:** On the first run the extension creates a Python virtual environment and installs the agent's dependencies (later runs reuse it). You do not need to install anything manually.
-
----
-
-## Installation
-
-### From VS Code Marketplace
-
-1. Open VS Code
-2. Go to **Extensions** (`Ctrl+Shift+X`)
-3. Search for **"Velora-Agent"**
-4. Click **Install**
-
-### Cursor, Windsurf, Antigravity, VSCodium and other VS Code–based editors
-
-These editors install extensions from [Open VSX](https://open-vsx.org/extension/cryptarchs/velora): open **Extensions**, search for **Velora** and click **Install**.
-
-### From the Command Line (any editor, CI)
-
-```bash
-pip install velora-agent
-velora run --project-path path/to/project --persona Developer --offline
-```
-
-### From VSIX File (Manual Install)
-
-1. Download the `.vsix` file from the [Releases](https://github.com/Ajayace03/velora-agent-vscode/releases) page
-2. Open VS Code
-3. Go to **Extensions** (`Ctrl+Shift+X`)
-4. Click the **`...`** menu (top-right) → **Install from VSIX...**
-5. Select the downloaded `.vsix` file
+The workspace must be trusted, because Velora reads and copies your project's files.
 
 ---
 
-## Configuration
+## Choose how Velora thinks
 
-> **No API key? Use offline mode.** Set **`velora.provider`** to `offline` and Velora restructures your project with no AI at all: persona rules and an analysis of how your modules import each other decide the layout, and documentation is generated from templates. It is free, private and works without internet. The steps below are only needed for AI mode.
+Set **Velora: Provider** (`velora.provider`). Every provider plans the same way: the AI only names folders and writes short prose, while moving files, rewriting imports, generating files and verifying always happen locally.
 
-### Step 1: Get Your Google API Key
-
-1. Visit [Google AI Studio](https://aistudio.google.com/apikey)
-2. Sign in with your Google account
-3. Click **"Create API Key"**
-4. Copy the generated API key
-
-### Step 2: Save the Key in VS Code
-
-1. Open the Command Palette (`Ctrl+Shift+P`)
-2. Run **`Velora: Set Google API Key`**
-3. Paste your key. It is kept in VS Code's secure storage (your OS keychain), not in `settings.json`.
-
-If you don't set a key beforehand, Velora asks for it on the first run. A key saved in the old `googleApiKey` setting is moved to secure storage automatically. To remove the stored key, run the same command and leave the box empty.
-
-### Optional Settings
-
-Search for **"Velora"** in Settings (`Ctrl+,`):
-
-| Setting | Description | Default |
-|---------|-------------|---------|
-| `velora.provider` | `gemini` (AI plans the structure and writes docs) or `offline` (no AI, no key) | `gemini` |
-| `velora.model` | The Gemini model Velora uses (dropdown with descriptions) | `gemini-4-hydrogen` |
-| `velora.maxTokensPerRun` | Most AI tokens a run may use; a step that would exceed it uses its no-AI result instead. `0` = no limit. Typical runs use 2,000–5,000 tokens. | `10000` |
-| `velora.customModel` | Any other Gemini model ID; overrides `velora.model` when set | *(empty)* |
-| `velora.openaiCompatible.baseUrl` / `.model` | With `velora.provider` set to `openaiCompatible`: the server, e.g. `http://localhost:11434/v1` (Ollama), and the model name. Key: **Velora: Set OpenAI-Compatible API Key** (not needed for local servers) | *(empty)* |
-| `velora.editorModel` | With `velora.provider` set to `editor`: the editor model family or ID to use (e.g. a Copilot model). Empty: the first one offered | *(empty)* |
-| `velora.pythonPath` | Python 3.11+ used to create Velora's environment. Leave empty to detect it automatically. | *(empty)* |
-| `velora.runEntryPoints` | Run the restructured project's entry points as a smoke test. **This executes your code**, so it is off by default. | `false` |
-| `velora.verify.typeChecker` | `auto`: also ask pyright/basedpyright about broken imports when one is installed (it only reads code); `off`: skip it | `auto` |
-| `velora.verify.runImportSmokeTest` | Also import every module, before and after, and report modules that only fail after the restructure. Runs on a scratch copy, but **executes your modules' top-level code**. | `false` |
-| `velora.verify.runTests` | Also run pytest before and after and report tests that only fail after the restructure. Runs on a scratch copy, but **executes your tests**. | `false` |
-| `velora.generate` | Which files to generate: `pyproject`, `importContract`, `ci`, `preCommit`, `envExample`, `agentsMd`, `testSkeleton`, `migration`. Existing files are never overwritten. | all on |
-| `velora.verify.projectPython` | Python with your project's dependencies, for the two checks above. Empty: your `.venv`/`venv`/`env`, else Velora's own environment | *(empty)* |
-| `velora.docs.depth` | `standard`, or `deep` for one more AI call that writes `docs/ARCHITECTURE.md`, folder guides and module summaries, fact-checked against the code | `standard` |
-| `velora.defaultMode` | The apply mode the review panel selects first: `copy` or `git` (falls back to copy when the project is not a clean git repository) | `copy` |
-| `velora.statusBar` | Show Velora in the status bar: what it is doing, and the last run's result and AI tokens | `true` |
-
-Settings from Velora 1.x (`ai-project-refactorer.*`) are moved to the new names automatically.
-
----
-
-## Use Velora from Your AI Agent (MCP)
-
-Velora also works as an MCP server, so the agent in your editor (Cursor, VS Code agent mode with Copilot, Claude Code, Windsurf, …) can restructure a project for you. The agent's own model does the thinking, so **Velora uses no tokens and needs no API key**.
-
-1. Run **Velora: Set Up MCP Server for AI Agents** once. Velora installs its environment and registers the server as `velora` (VS Code and Cursor register automatically; other editors show the `mcp.json` entry to paste).
-2. Ask your agent, for example: *"Restructure this project with Velora using the Data Scientist layout, then show me what moved."*
-
-The agent calls `velora_analyze` (local analysis and plan), optionally answers its planning prompt with `velora_plan`, then `velora_apply`, which verifies the result and generates the project files. Later, `velora_sync` places new files and `velora_update_docs` refreshes the docs. `velora_undo` reverts a run. From a terminal: `velora mcp`.
-
-## Usage Guide
-
-### Step-by-Step
-
-1. **Open your project** — Open the Python project folder you want to refactor in VS Code.
-
-2. **Launch the agent** — Open the Command Palette (`Ctrl+Shift+P`) and run:
-   ```
-   Velora: Start Project Refactoring
-   ```
-
-3. **Fill out the form** — A form opens where you can:
-   - **Select your persona** — Developer, Data Scientist, Researcher, or Student
-   - **Describe your pain points** — What problems are you facing?
-   - **Define your goals** — What do you want the agent to accomplish?
-   - **Set success metrics** — How will you measure if it worked?
-
-4. **Plan** — Click **"Plan the restructure"**. Velora analyses the project and shows the plan; **nothing changes yet**.
-
-5. **Review and edit** — Every move is listed by destination folder with a reason. Change any destination, tick *keep in place* for files that should not move, and choose where the result goes:
-   - **Copy to `structured_project/`** — your original files stay untouched.
-   - **Restructure in place on a new git branch** — available when the project is in a git repository with no uncommitted changes. Velora creates `velora/restructure-<time>`, moves the files (git keeps their history as renames) and commits once.
-
-   Then click **Apply plan**.
-
-5. **Monitor progress** — Check the **"Velora AI Agent"** Output Channel (bottom panel → dropdown → select "Velora AI Agent") for detailed real-time logs.
-
-6. **Check the result** — Your restructured project will be in the `structured_project/` folder inside your workspace. Velora **verifies** it against your original project (see below), reports the project's **health score before and after** (0–100, with the reason for every point lost) and lists what it rewrote. **Review changes** opens side-by-side diffs of every rewritten file, and **Undo** removes the output folder or deletes the git branch (also available as `Velora: Undo Last Run`).
-
-### Keeping the Project Current
-
-After the restructure, keep working as usual. When the code has changed:
-
-- **Velora: Update Docs from the Code** rebuilds the README, `PROJECT_WORKFLOW.md`, the API reference and the data, notebook and model docs from the code as it is now. Nothing moves. Only files Velora wrote are refreshed; a doc you wrote is kept. The docs check runs afterwards, and **Undo** puts the previous docs back (files you edited since are left alone).
-- **Velora: Place New Files (Sync)** lists new files that are out of place (a module at the root, a test next to the code, a notebook, a data file) and where each would go. Untick any that should stay, press Enter, and Velora moves them, rewrites the imports and verifies the result. Files already in the layout never move. In a clean git repository this is one commit on `velora/sync-<time>`; otherwise the files are backed up so **Undo** can put them back.
-
-When the workspace contains Velora's `structured_project/` copy, both commands ask which folder to use.
-
-Files matched by your `.gitignore` (often large data folders) are not copied; the output panel says how many were skipped. If your code opens data files by path (for example `pd.read_csv("sales.csv")`) and those files moved, Velora lists each one so you can update the path.
-
-### Verification
-
-After applying a plan, Velora runs the same checks on your original project and on the result, and shows only the problems the restructure **introduced**. Problems your project already had are never counted against it.
-
-| Check | What it finds | Runs your code? |
+| Provider | What you need | Notes |
 |---|---|---|
-| Syntax | Files that no longer compile | No |
-| Project imports | Imports of your own modules that resolve nowhere | No |
-| Imported names | `from module import name` where `module` has no `name` | No |
-| ruff | Undefined names (e.g. `pkg.mod.x` left behind), redefined or unused imports | No |
-| pyright / basedpyright | Missing imports and unknown import symbols (when installed) | No |
-| Import every module | Modules that fail to import only after the move (`velora.verify.runImportSmokeTest`) | Yes, on a scratch copy |
-| pytest | Tests that fail only after the move (`velora.verify.runTests`) | Yes, on a scratch copy |
+| `offline` | Nothing | Persona rules and an analysis of how your modules import each other decide the layout; docs come from templates. Free, private, works without internet. |
+| `gemini` (default) | A free key from [Google AI Studio](https://aistudio.google.com/apikey), saved with **Velora: Set Google API Key** | Default model: `gemini-4-hydrogen` (change it with `velora.model`) |
+| `openaiCompatible` | A server URL and model, such as Ollama (`http://localhost:11434/v1`), LM Studio or OpenAI | Key is optional (not needed for local servers): **Velora: Set OpenAI-Compatible API Key** |
+| `editor` | VS Code with GitHub Copilot (or another model provider) signed in | Uses the editor's own models. Cursor and Windsurf don't share their models with extensions; use their Agent with MCP instead. |
 
-When an import broke, Velora **repairs** it before finishing: it points it at the module it imported in your original project, or at the one module that matches by name or defines the imported names. If several modules fit, one small AI call chooses between them (never anything else); offline, they are listed for you. Repaired files show up in **Review changes**. In git-branch mode, verification and repairs happen before the commit.
+API keys are kept in your editor's secure storage, never in settings files.
 
-The result screen shows each check with its count before and after; click a new problem to open the file at that line. After editing the result, run **Velora: Verify the Last Run Again** (or `velora verify` in a terminal; exit code 0 means no new problems).
+**Using Velora from an AI agent instead?** The agent's own model does the thinking, so Velora uses no tokens and needs no key. See [Use Velora from an AI agent](#use-velora-from-an-ai-agent-mcp).
 
-### Running the Restructured Project
+---
 
-Velora uses the standard Python **src layout**: your code lives in `src/<package>/`, and imports between your modules are rewritten to match (for example `from my_project.data.loader import load`). Install the project once, then run entry points as modules from the `structured_project` folder:
+## Using Velora
+
+### 1. Plan
+
+Run **Velora: Start Project Refactoring**. Choose your role, and describe your pain points, goals and what success looks like. Click **Plan the restructure** (or press `Ctrl+Enter` / `Cmd+Enter`).
+
+Velora analyses the project locally and shows the plan. **Nothing changes yet.**
+
+### 2. Review
+
+Every move is listed by destination folder, with the reason for each folder. You can:
+
+- change any destination,
+- tick **keep in place** for files that should not move,
+- see data files whose paths in your code will be updated.
+
+Files ignored by your `.gitignore` (often large data folders) are left out and counted.
+
+### 3. Apply
+
+Choose where the result goes:
+
+- **Copy to `structured_project/`**: a fresh copy; your project stays as it was.
+- **Restructure in place on a new git branch**: available in a git repository with no uncommitted changes. Velora creates `velora/restructure-<time>`, moves the files and commits once.
+
+Set `velora.defaultMode` to choose which option is selected first.
+
+### 4. Check the result
+
+The result screen shows:
+- the verification for each check,
+- the health score before and after,
+- every generated file.
+
+**Review changes** opens side-by-side diffs of each rewritten file. Click a problem to open the file at that line. **Undo** removes the copy, or switches back to your branch and deletes Velora's.
+
+The status bar shows what Velora is doing and the last run's result; click it to open the panel. Detailed logs are in the **Velora AI Agent** output panel. Cancel a run from its progress notification.
+
+### Running the restructured project
+
+Velora uses the standard Python **src layout**: your code lives in `src/<package>/`. Install the project once, then run entry points as modules:
 
 ```bash
-cd structured_project
 pip install -e .              # once; makes the packages in src/ importable
 python -m my_project.main     # instead of: python main.py
 ```
 
 The generated `README.md` lists the exact commands for your project.
 
-### Keyboard Shortcut
+---
 
-You can press **`Ctrl+Enter`** (or **`Cmd+Enter`** on macOS) inside the form to start the agent without clicking the button.
+## Verification and repair
 
-### Cancelling the Agent
+Velora runs the same checks on your original project and on the result, and reports only problems the restructure **introduced**. Problems your project already had never count against it.
 
-If need to stop the agent mid-run, click the **Cancel** button on the progress notification in the bottom-right corner of VS Code.
+| Check | What it finds | Runs your code? |
+|---|---|---|
+| Syntax | Files that no longer compile | No |
+| Project imports | Imports of your own modules that resolve nowhere | No |
+| Imported names | `from module import name` where `module` has no `name` | No |
+| Docs | Commands, links and reference entries in Velora's docs that point at nothing | No |
+| ruff | Undefined names, such as `pkg.mod.x` left behind | No |
+| pyright / basedpyright | Missing imports and unknown symbols (when installed) | No |
+| Import every module | Modules that fail to import only after the move (`velora.verify.runImportSmokeTest`) | Yes, on a scratch copy |
+| pytest | Tests that fail only after the move (`velora.verify.runTests`) | Yes, on a scratch copy |
+
+When an import breaks, Velora **repairs** it before finishing. It points the import at the module it used in your original project, or at the one module that matches. If several modules fit, one small AI call chooses between them; offline, they are listed for you. In git-branch mode, verification and repairs happen before the commit.
+
+After editing the result yourself, run **Velora: Verify the Last Run Again**.
 
 ---
 
-## What the Agent Does
+## What Velora generates
 
-### Phase 1: Discovery & Strategy
-- Scans the project directory and creates a file fingerprint (counts by type)
-- Detects git status, branch, and remote information
-- Parses existing dependency files (`requirements.txt`, `pyproject.toml`)
-- Uses AI to cluster and analyze your pain points
-- Generates an executive summary for the refactoring plan
-- Checks feasibility (internet connectivity, disk space)
+Generated files are built from templates filled with facts found in your code. **Existing files are never overwritten**, and each kind can be turned off with `velora.generate`.
 
-### Phase 2: Execution & Refactoring
-- Categorizes all files (Python, Data, Config, Docs, Tests, etc.)
-- Sends the file list (names only, not contents) to Gemini AI with persona-specific instructions
-- Validates the AI response against a JSON schema, then checks the plan itself: files the AI left out keep their place, invented files are ignored, duplicate destinations are resolved, and paths outside the output folder are rejected
-- Creates a temporary copy of your project (safety first)
-- **Rewrites imports between your modules** (absolute and relative) using LibCST so nothing breaks
-- Moves files to the new structure
-- Keeps your `requirements.txt`, or generates one from the code's imports
-- Saves a detailed refactoring report
-
-### Phase 3: Documentation & Verification
-- Performs deep AST-based code analysis (functions, classes, imports, entry points)
-- Builds an internal dependency graph
-- Generates minimal `__init__.py` files so every folder is a regular package
-- Creates `main.py` if no entry point exists
-- Generates `.gitignore`, `pyproject.toml` (with an import-linter contract when the subpackages are layered), a CI workflow, a pre-commit config, `.env.example`, `AGENTS.md`, `MIGRATION.md` and a smoke test (see the `velora.generate` setting)
-- Uses AI to generate a professional `README.md` (keeping your existing one as `README.original.md`)
-- Uses AI to generate a `PROJECT_WORKFLOW.md` (a compact code summary is sent, capped in size)
-- Runs entry points as a smoke test if you turned on `runEntryPoints`
-
-### Verification & Repair
-- Checks the original project and the result the same way and reports only new problems (see [Verification](#verification))
-- Repairs broken imports locally, with at most one small AI call to choose between candidates
+| File | Contents |
+|---|---|
+| `pyproject.toml` | PEP 621 metadata, dependencies, ruff and pytest settings, and an import-linter contract when your packages are layered |
+| `.github/workflows/ci.yml` | Lint, import contracts and tests on every push |
+| `.pre-commit-config.yaml` | ruff hooks |
+| `.env.example` | The environment variables your code reads |
+| `tests/test_smoke.py` | Import tests, when the project has no tests |
+| `requirements.txt` | From your imports, with exact versions from your `.venv` when it has one (only when the project has none) |
+| `MIGRATION.md` | Where every file went, and the new import names |
+| `AGENTS.md` | Layout, commands and conventions for contributors and AI assistants |
+| `README.md` | What the project does, how to install and run it, its endpoints, commands and settings. An existing README is kept as `README.original.md`. |
+| `docs/reference/` | API reference: every module, class and function, plus endpoints, CLI commands and configuration |
+| `data/README.md`, `notebooks/README.md`, `models/README.md` | A data dictionary (columns and types, never the values), a notebook index and a model card |
+| `CHANGELOG.md`, `CONTRIBUTING.md`, `CITATION.cff` | Project docs, depending on the kind of project |
+| `docs/ARCHITECTURE.md` | Optional (`velora.docs.depth` = `deep`): how the parts fit together. Every name in it is checked against your code. |
 
 ---
 
-## Persona Guide
+## Keeping the project current
 
-The AI adapts its restructuring approach based on your selected persona:
+After the restructure, keep working as usual. When the code has changed:
 
-| Persona | Focus | Structure Style |
-|---------|-------|-----------------|
-| **Developer** | Clean architecture, maintainability, testing | `src/` with sub-packages (`api`, `core`, `utils`), `tests/`, `docs/` |
-| **Data Scientist** | Reproducibility, experiment tracking | `data/` (raw/processed), `notebooks/`, `src/`, `models/`, `reports/` |
-| **Researcher** | Publication readiness, collaboration | `experiments/`, `src/`, `data/`, `results/`, `docs/` |
-| **Student** | Simplicity, clarity, learning | Flat `src/` or `source/`, `data/`, minimal nesting |
+- **Velora: Update Docs from the Code** rebuilds the README, the API reference and the data, notebook and model docs. Nothing moves. Docs you wrote, and Velora docs you edited, are kept; the result lists them.
+- **Velora: Place New Files (Sync)** finds new files that are out of place (a module at the root, a test next to the code, a notebook, a data file) and shows where each would go. Untick any that should stay, press Enter, and Velora moves them, rewrites the imports and verifies the result. Files already in the layout never move.
+
+Both can be undone. In a clean git repository, a sync is one commit on `velora/sync-<time>`; otherwise the files are backed up for **Undo**.
+
+---
+
+## Use Velora from an AI agent (MCP)
+
+Velora is also an MCP server, so the agent in your editor can restructure a project for you: Copilot agent mode, Cursor, Windsurf, Claude Code and others. The agent's own model does the thinking, so **Velora uses no tokens and needs no API key**.
+
+1. Run **Velora: Set Up MCP Server for AI Agents** once.
+   - **VS Code** registers it automatically.
+   - **Cursor and Windsurf:** click **Add to MCP config** if the agent doesn't list `velora`.
+   - **Other clients:** copy the configuration Velora shows.
+2. Ask your agent, for example: *"Restructure this project with Velora using the Data Scientist layout on a git branch, then show me the verification."*
+
+| Tool | What it does |
+|---|---|
+| `velora_analyze` | Analyses the project and plans a layout (changes nothing) |
+| `velora_plan` | Builds a plan from the agent's own folder choices |
+| `velora_apply` | Applies a plan, generates the files and verifies the result |
+| `velora_verify` | Checks a run again |
+| `velora_sync` | Places new files in the layout |
+| `velora_update_docs` | Rebuilds the docs from the code |
+| `velora_undo` | Undoes a run |
+| `velora_history` | Lists runs |
+
+From a terminal: `velora mcp`, or `uvx --from velora-agent velora mcp`.
+
+---
+
+## Layouts by persona
+
+| Persona | Layout |
+|---|---|
+| **Developer** | `src/<package>/` with sub-packages for related modules, `tests/`, `docs/` |
+| **Data Scientist** | `src/<package>/` for reusable code, `scripts/`, `notebooks/`, `data/raw/`, `models/`, `reports/figures/` |
+| **Researcher** | `src/<package>/` for shared code, `experiments/`, `notebooks/`, `data/raw/`, `results/` |
+| **Student** | A flat `src/`, `tests/`, `data/`, `docs/`; no deep nesting |
+
+Velora also follows framework conventions: Django apps stay in place, and Flask templates and static files move with the app.
+
+---
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| **Velora: Start Project Refactoring** | Opens the panel: plan, review, apply |
+| **Velora: Review Changes from the Last Run** | Side-by-side diffs of every rewritten file |
+| **Velora: Verify the Last Run Again** | Re-checks the result, for example after you edited it |
+| **Velora: Undo Last Run** | Undoes the last restructure, sync or docs update |
+| **Velora: Update Docs from the Code** | Rebuilds Velora's docs; nothing moves |
+| **Velora: Place New Files (Sync)** | Moves new files into the layout |
+| **Velora: Set Up MCP Server for AI Agents** | Makes Velora available to your editor's agent |
+| **Velora: Set Google API Key** | Saves your Gemini key in secure storage |
+| **Velora: Set OpenAI-Compatible API Key** | Saves a key for OpenAI or another compatible server |
+| **Velora: Get Started** | Opens the walkthrough |
+
+---
+
+## Settings
+
+Search for **Velora** in Settings (`Ctrl+,` / `Cmd+,`).
+
+| Setting | Description | Default |
+|---|---|---|
+| `velora.provider` | `offline`, `gemini`, `openaiCompatible` or `editor` | `gemini` |
+| `velora.model` | The Gemini model | `gemini-4-hydrogen` |
+| `velora.customModel` | Any other Gemini model ID; overrides `velora.model` | *(empty)* |
+| `velora.openaiCompatible.baseUrl` | Server URL for `openaiCompatible`, e.g. `http://localhost:11434/v1` | *(empty)* |
+| `velora.openaiCompatible.model` | Model name for `openaiCompatible` | *(empty)* |
+| `velora.editorModel` | Editor model family or ID for `editor`; empty uses the first one offered | *(empty)* |
+| `velora.maxTokensPerRun` | Most AI tokens a run may use; a step that would exceed it uses its no-AI result. `0` = no limit. | `10000` |
+| `velora.docs.depth` | `standard`, or `deep` for `docs/ARCHITECTURE.md`, folder guides and module summaries (one more AI call) | `standard` |
+| `velora.generate` | Which files to generate: `pyproject`, `importContract`, `ci`, `preCommit`, `envExample`, `agentsMd`, `testSkeleton`, `migration`, `reference`, `packageDocstrings`, `dataDocs`, `projectDocs` | all on |
+| `velora.defaultMode` | The apply mode selected first: `copy` or `git` | `copy` |
+| `velora.verify.typeChecker` | `auto` uses pyright/basedpyright when installed; `off` skips it | `auto` |
+| `velora.verify.runImportSmokeTest` | Import every module before and after. **Runs your modules' top-level code** (on a scratch copy). | `false` |
+| `velora.verify.runTests` | Run pytest before and after. **Runs your tests** (on a scratch copy). | `false` |
+| `velora.verify.projectPython` | Python with your project's dependencies, for the two checks above; empty uses your `.venv`/`venv`/`env` | *(empty)* |
+| `velora.runEntryPoints` | Run the result's entry points as a smoke test. **Runs your code** (on a scratch copy). | `false` |
+| `velora.pythonPath` | Python 3.11+ used to create Velora's environment; empty detects it | *(empty)* |
+| `velora.statusBar` | Show Velora in the status bar | `true` |
+
+Settings from Velora 1.x (`ai-project-refactorer.*`) are moved to these names automatically.
+
+---
+
+## Command line
+
+Velora's engine is also a command-line tool, for terminals and CI:
+
+```bash
+pip install velora-agent
+velora run --project-path . --persona Developer --offline          # plan and apply (copy mode)
+velora run --project-path . --persona Developer --offline --mode git
+velora docs --project-path . --offline                             # update the docs
+velora sync --project-path . --dry-run                             # where new files would go
+velora verify --project-path .                                     # exit code 0 = no new problems
+velora undo --project-path .
+```
+
+Run `velora --help` for every command and option.
+
+---
+
+## Privacy and security
+
+- **Your file contents are never sent to an AI model.** With an AI provider, Velora sends only:
+  - module and folder names,
+  - a few symbol names,
+  - the first line of each docstring,
+  - your stated goals (capped in length).
+
+  Offline mode and the MCP server send nothing.
+- **Your code only runs if you ask.** Velora reads your code without running it. The three opt-in checks above run on a scratch copy, with Velora's API keys removed from the environment.
+- **Keys stay in secure storage** and are never written to settings, logs or your project.
+- **Dependencies are hash-pinned:** Velora installs its own dependencies from a lockfile into a private environment.
+- **No telemetry:** Velora collects no usage data.
+
+The full policy, and how to report a vulnerability privately, is in [SECURITY.md](https://github.com/Ajayace03/velora-agent-vscode/blob/HEAD/SECURITY.md).
 
 ---
 
 ## Troubleshooting
 
-### "Velora needs a Google Gemini API key"
-- Run **`Velora: Set Google API Key`** from the Command Palette and paste your key
-- Verify the key is active at [Google AI Studio](https://aistudio.google.com/apikey)
+**"Velora needs a Google Gemini API key"**
+Run **Velora: Set Google API Key**, or set **Velora: Provider** to `offline` to work without AI.
 
-### "No Python installation was found" / environment errors
-- Ensure Python 3.11+ is installed: run `python --version` (or `py -3 --version` on Windows)
-- If Python is in a non-standard place, set the **Python Path** setting to its full path
-- On Debian/Ubuntu, install the venv module: `sudo apt install python3-venv`
+**"No Python installation was found" or environment errors**
+Install Python 3.11 or newer and check `python --version` (`py -3 --version` on Windows). If Python is in an unusual place, set `velora.pythonPath`. On Debian or Ubuntu, also install `python3-venv`.
 
-### "Phase 1/2/3 failed"
-- **Phase 1** (Discovery) — usually an invalid API key or no internet connection.
-- **Phase 2** (Refactoring) — the AI response could not be used, or `structured_project` exists but was not created by Velora (rename or move it). See the output panel.
-- **Phase 3** (Documentation) — see the output panel for the failing step.
+**"This editor doesn't share its AI models with extensions"**
+Cursor and Windsurf keep their models for their own Agent. Use Velora from their Agent over MCP, or choose another provider.
 
-### "structured_project already exists and was not created by Velora"
-- Velora only replaces folders it created. Rename or move your own `structured_project` folder and run again.
+**"Verification found new problems"**
+Each problem is listed on the result screen; click one to open the file. Fix it (or undo the run), then run **Velora: Verify the Last Run Again**. The import and test checks use your project's Python (`.venv`, `venv`, `env` or `velora.verify.projectPython`).
 
-### Smoke test warnings
-- With `runEntryPoints` on, entry points can fail if they need external resources (databases, APIs, credentials) that aren't available during testing. Scripts still running after 10 seconds are stopped and not counted as failures.
+**"Git-branch mode is not available"**
+The project must be a git repository with a current branch and no uncommitted, untracked or staged changes. Commit or stash them, then plan again.
 
-### "Verification found new problems"
-- Each problem is listed on the result screen and in the output panel; click one to open the file. Fix it in the result (or undo the run), then run **Velora: Verify the Last Run Again**.
-- The import and test checks use your project's Python (`.venv`, `venv` or `env`, or `velora.verify.projectPython`). Without one, third-party imports fail in Velora's own environment; that happens before and after alike, so it does not count as new.
-- A check marked *skipped* did not run (for example pytest is not installed in that Python); the reason is shown next to it.
+**"Your git pre-commit hook rejected Velora's commit"**
+Git mode commits with your own git settings, so your hooks run. Velora rolled everything back; fix what the hook reports, or use copy mode. *"git commit did not finish within 120 s"* usually means commit signing is waiting for a passphrase.
 
-### No requirements.txt was generated
-- Velora writes one only when the code imports third-party packages and the project has none. Versions are pinned only when your project has a `.venv`, `venv` or `env` folder with the packages installed; otherwise the names are listed without versions.
+**"Another Velora run is working on this project"**
+Only one change runs at a time per project. Wait for the other window or agent to finish.
 
-### The generated CI fails
-- It checks only errors that break code, import contracts and tests. A failing import contract means code now imports "upwards" between layers (see `AGENTS.md`); fix the import or edit the contract in `pyproject.toml`.
+**"structured_project already exists and was not created by Velora"**
+Velora only replaces folders it created. Rename or move yours, then run again.
 
-### An import was "left unchanged"
-- Velora rewrites absolute, relative and dotted imports (including `import pkg.module` and its `pkg.module.x` uses). Imports it cannot resolve safely, such as names imported from one module that now live in several, are listed in the output panel so you can update them by hand.
+**An import was "left unchanged", or a dynamic import is listed**
+Imports Velora cannot rewrite safely, such as modules imported by a computed name, are listed in the output panel so you can update them by hand.
 
-### "Your git pre-commit hook rejected Velora's commit"
-- Git mode commits with your own git settings, so your pre-commit hooks run. Velora rolled everything back; fix what the hook reports and run again, or use copy mode.
-- "git commit did not finish within 120 s" usually means commit signing is waiting for a passphrase: unlock your key first, or use copy mode.
+**Update Docs "kept" a file**
+Docs you wrote, and Velora docs you edited, are never replaced. Delete the file (or your changes) and run Update Docs again to get Velora's version.
 
-### "Another Velora run is working on this project"
-- Only one change at a time per project (another window, an AI agent, a terminal). Wait for it to finish. A crashed run never leaves the project locked.
-
-### Update Docs "kept" a file
-- Docs you wrote, or Velora docs you edited, are never replaced. To get Velora's version back, delete the file (or your changes) and run Update Docs again.
-
-### "Git-branch mode is not available"
-- The project must be in a git repository with a current branch and no uncommitted, untracked or staged changes. Commit, stash or `.gitignore` them, then plan again.
-
-### Undo says the commit is "already part of" a branch
-- Velora's branch was merged. Undo only deletes unmerged branches; use `git revert` on the merge to go back.
+**Undo says the commit is "already part of" a branch**
+Velora's branch was merged. Use `git revert` on the merge to go back.
 
 ---
 
-## Roadmap
+## Known limitations
 
-| Version | Planned Feature |
-|---------|----------------|
-| v1.3.0 | JavaScript / TypeScript project support |
-| v1.4.0 | Custom template system for project structures |
-| v1.5.0 | Team configuration sharing |
-| v2.1.0 | Custom team templates (`.velora.yml`), run history in the panel, analyze-only mode |
+- Velora restructures **Python** projects.
+- **Virtual and untrusted workspaces** are not supported.
+- **The `editor` provider** needs an editor that shares its models with extensions (VS Code with Copilot). In Cursor and Windsurf, use their Agent with MCP.
+- **Dynamic imports** (computed module names, `sys.path` changes) can't be rewritten automatically; Velora lists them for you.
+- **Very large generated modules** (over 1 MB) are moved and checked but left out of the API reference.
+
+---
+
+## Release notes
+
+See the [changelog](CHANGELOG.md). Upgrading from 1.x? Read [Upgrading from 1.x](CHANGELOG.md#upgrading-from-1x) first: Velora 2.0 needs **Python 3.11 or newer**.
+
+Report bugs and ideas on [GitHub Issues](https://github.com/Ajayace03/velora-agent-vscode/issues).
 
 ---
 
-## Contributing
+## Owner
 
-Contributions are welcome! Here's how to get started:
-
-1. **Fork** the repository
-2. **Clone** your fork locally
-3. **Make changes** in `extension/` (TypeScript) or `core/` (Python)
-4. **Test**: run both test suites (see below) and press `F5` to launch the Extension Development Host
-5. **Submit** a Pull Request
-
-See the [repository README](https://github.com/Ajayace03/velora-agent-vscode#readme) for the development setup and project layout.
-
----
+Velora is built and maintained by **Ajay Bharathi A** ([@Ajayace03](https://github.com/Ajayace03)), published by **Cryptarchs**.
 
 ## License
 
-This project is licensed under the [MIT License](LICENSE).
-
----
-
-## Author
-
-**Ajay Bharathi A**
-
-| | |
-|---|---|
-| **Email** | [ajayak0304@gmail.com](mailto:ajayak0304@gmail.com) |
-| **GitHub** | [github.com/Ajayace03](https://github.com/Ajayace03) |
-| **LinkedIn** | [linkedin.com/in/ajay-bharathi](https://linkedin.com/in/ajay-bharathi-ace) |
-| **Publisher** | Cryptarchs |
-
----
-
-<div align="center">
-
-**Made with dedication by Ajay Bharathi A**
-
-*Transform your chaotic Python code into beautiful, maintainable projects with just a few clicks.*
-
-</div>
+[MIT](LICENSE)
