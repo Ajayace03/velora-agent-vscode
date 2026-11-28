@@ -4,7 +4,7 @@ One tag publishes everything: the VS Code Marketplace, Open VSX (Cursor, Windsur
 
 ## One-time setup
 
-1. **VS Code Marketplace:** in Azure DevOps, create a personal access token with the *Marketplace (Manage)* scope for the `cryptarchs` publisher. Add it as the repository secret `VSCE_PAT`.
+1. **VS Code Marketplace (trusted publishing, no token):** on the [publisher management page](https://marketplace.visualstudio.com/manage), open the `cryptarchs` publisher → **Trusted Publishing** → **Create**: policy name `Velora release`, repository owner `Ajayace03`, repository `velora-agent-vscode`, workflow `release.yml`, environment `release`. The release job publishes with `vsce publish --oidc` (vsce 4.1+), so no `VSCE_PAT` secret is needed.
 2. **Open VSX:** sign in at open-vsx.org with GitHub, sign the Eclipse publisher agreement, create an access token, and create the namespace once:
    ```bash
    npx ovsx create-namespace cryptarchs -p <token>

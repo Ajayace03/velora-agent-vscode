@@ -2,10 +2,11 @@
 # matches the tag, then publishes the same files to the VS Code Marketplace, Open VSX,
 # PyPI and GitHub Releases.
 #
-# One-time setup (see docs/RELEASE.md): repository secrets VSCE_PAT (Azure DevOps token
-# for publisher "cryptarchs") and OVSX_PAT (open-vsx.org token, namespace "cryptarchs"),
-# a PyPI trusted publisher for project "velora-agent" (workflow release.yml, environment
-# "release"), and a "release" environment with required reviewers.
+# One-time setup (see docs/RELEASE.md): a Visual Studio Marketplace trusted publishing
+# policy for publisher "cryptarchs" and a PyPI trusted publisher for "velora-agent" (both:
+# owner Ajayace03, repository velora-agent-vscode, workflow release.yml, environment
+# "release"), the repository secret OVSX_PAT (open-vsx.org token, namespace "cryptarchs"),
+# and a "release" environment with required reviewers.
 name: Release
 
 on:
@@ -75,7 +76,7 @@ jobs:
     environment: release          # required reviewers approve before anything is published
     permissions:
       contents: write             # GitHub release
-      id-token: write             # PyPI trusted publishing (no stored PyPI token)
+      id-token: write             # trusted publishing to the Marketplace and PyPI (no stored tokens)
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -84,10 +85,8 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - name: VS Code Marketplace
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
-        run: npx --yes @vscode/vsce@3 publish --packagePath dist/*.vsix
+      - name: VS Code Marketplace (trusted publishing, no PAT; --oidc needs vsce 4.1+)
+        run: npx --yes @vscode/vsce@4.1.1 publish --oidc --packagePath dist/*.vsix
       - name: Open VSX (Cursor, Windsurf, Antigravity, VSCodium, ...)
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
