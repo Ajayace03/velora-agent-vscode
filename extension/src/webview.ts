@@ -263,7 +263,7 @@ export function getWebviewContent(webview: vscode.Webview): string {
         const status = $('status');
         status.className = 'status visible' + (kind === 'running' ? '' : ' ' + kind);
         $('status-icon').className = kind === 'running' ? 'spinner' : '';
-        $('status-icon').textContent = kind === 'success' ? '✅' : kind === 'error' ? '⚠️' : kind === 'info' ? 'ℹ️' : '';
+        $('status-icon').textContent = kind === 'success' ? '✅' : kind === 'error' || kind === 'warn' ? '⚠️' : kind === 'info' ? 'ℹ️' : '';
         $('status-text').textContent = text;
     }
     function hideStatus() { $('status').className = 'status'; }
@@ -507,6 +507,9 @@ export function getWebviewContent(webview: vscode.Webview): string {
             showStatus(message.verification.passed ? 'success' : 'warn',
                 message.verification.passed ? 'Verified again: no new problems.'
                     : 'Verified again: ' + message.verification.newErrors + ' new problem(s).');
+        } else if (message.command === 'notice') {
+            setRunning(false);
+            showStatus(message.kind, message.message);
         } else if (message.command === 'undone') {
             setRunning(false);
             plan = null;

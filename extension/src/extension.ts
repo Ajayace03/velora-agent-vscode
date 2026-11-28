@@ -171,6 +171,7 @@ async function withBusy<T>(title: string, cancellable: boolean,
     } finally {
         isRunning = false;
         statusBar?.idle();
+        postToPanel({ command: 'set-running', running: false });   // never leave the panel "working"
     }
 }
 
@@ -403,6 +404,11 @@ async function reviewChanges() {
     }
 }
 
+/** A one-line result in the panel's status area (the panel stays usable). */
+function notifyPanel(kind: 'success' | 'info' | 'warn' | 'error', message: string) {
+    postToPanel({ command: 'notice', kind, message });
+}
+
 function rememberUndo(projectPath: string, runId: string, detail: string) {
     lastUndoable = { projectPath, runId, detail };
 }
@@ -423,7 +429,7 @@ async function pickTargetFolder(purpose: string): Promise<string | undefined> {
     const pick = await vscode.window.showQuickPick([
         { label: OUTPUT_DIR_NAME, description: "Velora's restructured copy", folder: copy },
         { label: path.basename(base), description: 'this folder', folder: base },
-    ], { placeHolder: `Which folder should Velora ${purpose}?` });
+    ], { placeHolder: `Which folder should Velora ${purpose}?`, ignoreFocusOut: true });
     return pick?.folder;
 }
 
@@ -448,11 +454,15 @@ async function handleUpdateDocs(context: vscode.ExtensionContext) {
     const outcome = await withBusy('Velora: updating docs', true,
         (progress, token) => updateDocs(context, outputChannel, projectPath, apiKey, progress, token));
     if (outcome.status !== 'success') {
+        notifyPanel(outcome.status === 'cancelled' ? 'info' : 'error',
+            outcome.status === 'cancelled' ? 'Cancelled.' : `Updating the docs failed: ${outcome.message}`);
         notifyFailure(outcome);
         return;
     }
     const r = outcome.result;
     const text = `Velora: ${describeDocsUpdate(r)}`;
+    notifyPanel(r.docsCheck.problems.length ? 'warn' : 'success', describeDocsUpdate(r)
+        + (r.kept.length ? ` Kept (written or edited by you): ${r.kept.join(', ')}.` : ''));
     statusBar?.showText(r.docsCheck.problems.length ? '$(warning) Velora: docs updated' : '$(book) Velora: docs updated',
         text + (r.kept.length ? ` Kept (written by people): ${r.kept.join(', ')}.` : ''));
     if (!r.runId) {
@@ -487,29 +497,37 @@ async function handleSync(context: vscode.ExtensionContext) {
     const planned = await withBusy('Velora: looking for new files', true,
         (progress, token) => syncProject(context, outputChannel, projectPath, true, undefined, progress, token));
     if (planned.status !== 'success') {
+        notifyPanel(planned.status === 'cancelled' ? 'info' : 'error',
+            planned.status === 'cancelled' ? 'Cancelled.' : `Sync failed: ${planned.message}`);
         notifyFailure(planned);
         return;
     }
     const plan = planned.result;
     const sources = Object.keys(plan.placements);
     if (!sources.length) {
-        vscode.window.showInformationMessage(`Velora: ${plan.note || 'nothing to place. Every file is already in the layout.'}`);
+        const text = plan.note || 'Nothing to place: every file is already in the layout.';
+        notifyPanel('info', text);
+        vscode.window.showInformationMessage(`Velora: ${text}`);
         return;
     }
     const items = sources.map(source => ({
         label: `${source} → ${plan.placements[source]}`, detail: plan.reasons[source], picked: true, source,
     }));
+    notifyPanel('info', `Found ${sources.length} new file(s) to place: choose which ones in the list at the top of the window.`);
     const chosen = await vscode.window.showQuickPick(items, {
         canPickMany: true, title: `Velora: place ${sources.length} new file(s)`,
-        placeHolder: 'Untick files that should stay where they are, then press Enter. Imports are rewritten and checked.',
+        placeHolder: 'Untick files that should stay where they are, then press Enter (Esc cancels). Imports are rewritten and checked.',
+        ignoreFocusOut: true,      // a click elsewhere (e.g. on the panel) must not cancel the sync
     });
     if (!chosen?.length) {
+        notifyPanel('info', 'Sync cancelled: nothing was moved.');
         return;
     }
     const placements = Object.fromEntries(chosen.map(item => [item.source, plan.placements[item.source]]));
     const outcome = await withBusy('Velora: placing new files', false,
         (progress, token) => syncProject(context, outputChannel, projectPath, false, placements, progress, token));
     if (outcome.status !== 'success') {
+        notifyPanel('error', outcome.status === 'cancelled' ? 'Cancelled.' : `Sync failed: ${outcome.message}`);
         notifyFailure(outcome);
         return;
     }
@@ -524,6 +542,7 @@ async function handleSync(context: vscode.ExtensionContext) {
     const text = `Velora placed ${count} new file(s) ${where}. ${describeVerification(r.verification)}`;
     const failed = r.verification?.passed === false;
     statusBar?.showText(failed ? '$(warning) Velora: synced' : '$(check) Velora: synced', text);
+    notifyPanel(failed ? 'warn' : 'success', text);
     const notify = failed ? vscode.window.showWarningMessage : vscode.window.showInformationMessage;
     const choice = await notify(text, 'Update Docs', 'Undo');
     if (choice === 'Update Docs') {
