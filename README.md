@@ -4,6 +4,10 @@
 
 **Velora restructures messy Python projects into clean, documented ones — safely, with proof the result still works.** It runs as an editor extension (VS Code, Cursor, Windsurf, Antigravity, VSCodium) and as a command-line tool.
 
+[![Velora 2.0 launch film: watch the 1-minute video](docs/media/velora-2.0-launch-cover.png)](https://github.com/Ajayace03/velora-agent-vscode/releases/download/v2.0.0/velora-2.0-launch.mp4)
+
+▶ **[Watch the 1-minute launch film](https://github.com/Ajayace03/velora-agent-vscode/releases/download/v2.0.0/velora-2.0-launch.mp4)** (MP4, 7.7 MB, attached to the [v2.0.0 release](https://github.com/Ajayace03/velora-agent-vscode/releases/tag/v2.0.0)).
+
 - 📦 **Users:** see the [extension README](extension/README.md) for features, setup and usage.
 - 🔒 **Security and privacy:** [SECURITY.md](SECURITY.md): what is sent to AI models (never file contents), when your code runs, how secrets are kept.
 - 🚀 **Releasing:** [docs/RELEASE.md](docs/RELEASE.md): one-time setup, release steps, the manual checklist. Test coverage: [docs/TEST_PLAN.md](docs/TEST_PLAN.md).
